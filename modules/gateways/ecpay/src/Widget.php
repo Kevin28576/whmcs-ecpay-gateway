@@ -61,6 +61,7 @@ final class Widget
         return $total + [
             'ready' => $rows !== null,
             'notifiedAt' => $notified === [] ? 0 : $notified[0]['updatedAt'],
+            'cronAt' => Heartbeat::lastRun($this->state) ?? 0,
             'alerts' => $this->state->countSince(Alerts::STATE_PREFIX, $now - 86400),
             'differences' => $this->state->countSince(StatementCheck::STATE_PREFIX, $now - 86400),
             'invoice' => $summary === null ? null : [
@@ -105,6 +106,11 @@ final class Widget
             [AdminText::t('已取號未繳'), AdminText::t('%1$s 筆／NT$ %2$s', self::count($data, 'openCount'), self::count($data, 'openAmount')), false],
             [AdminText::t('退款待確認'), AdminText::t('%s 筆', self::count($data, 'refundCount')), self::int($data, 'refundCount') > 0],
             [AdminText::t('最後收到通知'), self::int($data, 'notifiedAt') > 0 ? self::time(self::int($data, 'notifiedAt')) : AdminText::t('尚未收到'), false],
+            [
+                AdminText::t('排程最後執行'),
+                self::int($data, 'cronAt') > 0 ? self::time(self::int($data, 'cronAt')) : AdminText::t('尚無紀錄'),
+                self::int($data, 'cronAt') > 0 && self::int($data, 'at') - self::int($data, 'cronAt') > Heartbeat::STALE_SECONDS,
+            ],
             [AdminText::t('近 24 小時的異常事件'), AdminText::t('%s 則', self::count($data, 'alerts')), self::int($data, 'alerts') > 0],
             [AdminText::t('近 24 小時的對帳差異'), AdminText::t('%s 筆', self::count($data, 'differences')), self::int($data, 'differences') > 0],
         ];
