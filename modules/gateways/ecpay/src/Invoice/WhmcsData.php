@@ -76,7 +76,7 @@ final class WhmcsData
 
         $client = [];
         foreach ($row as $key => $value) {
-            if (is_string($key) && is_scalar($value)) {
+            if (is_scalar($value)) {
                 $client[$key] = (string) $value;
             }
         }
@@ -140,7 +140,7 @@ final class WhmcsData
 
         $rows = $this->run(
             'SELECT id, status FROM tblinvoices WHERE id IN (' . implode(', ', array_fill(0, count($invoiceIds), '?')) . ')',
-            array_values($invoiceIds)
+            $invoiceIds
         )->fetchAll(PDO::FETCH_ASSOC);
 
         $statuses = [];
@@ -169,7 +169,7 @@ final class WhmcsData
                 'SELECT invoiceid, SUM(amountout) AS total FROM tblaccounts
                   WHERE invoiceid IN (' . implode(', ', array_fill(0, count($invoiceIds), '?')) . ')
                   GROUP BY invoiceid',
-                array_values($invoiceIds)
+                $invoiceIds
             )->fetchAll(PDO::FETCH_ASSOC);
         } catch (\Throwable) {
             return [];
@@ -254,6 +254,22 @@ final class WhmcsData
         }
 
         $this->run('UPDATE tblinvoices SET notes = ? WHERE id = ?', [ltrim($notes . "\n" . $line, "\n"), $invoiceId]);
+    }
+
+    /** 將帳單備註中的一行文字換成另一行；備註沒有該行文字時不變更。 */
+    public function replaceNote(int $invoiceId, string $line, string $replacement): void
+    {
+        $row = $this->row('SELECT notes FROM tblinvoices WHERE id = ? LIMIT 1', [$invoiceId]);
+        $notes = $row === null ? '' : (string) ($row['notes'] ?? '');
+        if ($line === '' || !str_contains($notes, $line) || str_contains($notes, $replacement)) {
+            return;
+        }
+
+        $position = (int) strpos($notes, $line);
+        $this->run(
+            'UPDATE tblinvoices SET notes = ? WHERE id = ?',
+            [substr($notes, 0, $position) . $replacement . substr($notes, $position + strlen($line)), $invoiceId]
+        );
     }
 
     /**

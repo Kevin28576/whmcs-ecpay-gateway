@@ -180,8 +180,8 @@ final class Draft
     /**
      * 帳單各項目換算為含稅的新臺幣金額。未稅計價的課稅項目加上稅額；金額為 0 的項目不列入。
      *
-     * @param array<string, string>                                         $invoice
-     * @param list<array{description: string, amount: string, taxed: bool}> $lines
+     * @param array{id: int, total: string, subtotal: string, credit: string, tax: string, tax2: string, taxRate: string, taxRate2: string} $invoice
+     * @param list<array{description: string, amount: string, taxed: bool}>                                                               $lines
      *
      * @return list<array{name: string, cents: int, taxed: bool}>
      */

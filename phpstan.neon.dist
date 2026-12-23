@@ -1,0 +1,8 @@
+parameters:
+    level: 5
+    phpVersion: 80100
+    paths:
+        - modules
+        - includes
+    scanFiles:
+        - .github/phpstan/whmcs.php

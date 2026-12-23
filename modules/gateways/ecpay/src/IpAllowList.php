@@ -49,7 +49,7 @@ final class IpAllowList
     {
         $parts = preg_split('/[\s,;]+/', $list, -1, PREG_SPLIT_NO_EMPTY);
 
-        return $parts === false ? [] : array_values($parts);
+        return $parts === false ? [] : $parts;
     }
 
     private static function matches(string $entry, string $address): bool

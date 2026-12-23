@@ -8,6 +8,7 @@ use WhmcsEcpay\AdminNotifier;
 use WhmcsEcpay\AdminText;
 use WhmcsEcpay\ApiException;
 use WhmcsEcpay\Checkout;
+use WhmcsEcpay\Webhook;
 
 if (!defined('WHMCS')) {
     exit('This file cannot be accessed directly');
@@ -43,6 +44,10 @@ final class Issuer
     /** 字軌尚未設定、未啟用或號碼已用完：補上字軌後可再開立，保留於待開立。 */
     private const RTN_NO_NUMBERS = [5070350, 1500047];
 
+    /** 帳單備註中發票號碼的前置文字與作廢後的標示。 */
+    private const NOTE_PREFIX = '電子發票號碼：';
+    private const NOTE_VOID = '（已作廢）';
+
     private const REASON_MAX = 20;
     private const ALLOWANCE_REASON_MAX = 50;
 
@@ -58,6 +63,7 @@ final class Issuer
         private readonly Config $config,
         private readonly ?AdminNotifier $notifier = null,
         private readonly ?Choices $choices = null,
+        private readonly ?\Closure $webhook = null,
     ) {
     }
 
@@ -209,7 +215,7 @@ final class Issuer
     /**
      * 作廢發票。
      *
-     * @return array{ok: bool, message: string}
+     * @return array{ok: bool, message: string, retry?: bool, unknown?: bool}
      */
     public function void(int $id, string $reason, int $now): array
     {
@@ -248,6 +254,7 @@ final class Issuer
         }
 
         $this->store->markVoid($id, AdminText::zh('作廢原因：%s', $reason), $now);
+        $this->noteVoided($record['invoiceId'], $record['invoiceNo']);
         self::log('帳單 #' . $record['invoiceId'] . ' 的發票 ' . $record['invoiceNo'] . ' 已作廢');
 
         return ['ok' => true, 'message' => AdminText::t('發票 %s 已作廢。', $record['invoiceNo'])];
@@ -256,7 +263,7 @@ final class Issuer
     /**
      * 開立折讓（紙本開立）。
      *
-     * @return array{ok: bool, message: string}
+     * @return array{ok: bool, message: string, retry?: bool, unknown?: bool}
      */
     public function allowance(int $id, int $amount, string $reason, string $itemName, int $now, string $part = ''): array
     {
@@ -431,6 +438,7 @@ final class Issuer
 
             if ($record['status'] === Store::ISSUED && self::string($found['IIS_Invalid_Status'] ?? null) === '1') {
                 $this->store->markVoid($id, AdminText::zh('已於綠界作廢'), $now);
+                $this->noteVoided($record['invoiceId'], $record['invoiceNo']);
 
                 return ['ok' => true, 'message' => AdminText::t('發票 %s 已於綠界作廢，紀錄已更新。', $record['invoiceNo'])] + $none;
             }
@@ -652,6 +660,7 @@ final class Issuer
 
         if (self::string($found['IIS_Invalid_Status'] ?? null) === '1') {
             $this->store->markVoid($record['id'], AdminText::zh('已於綠界作廢'), $now);
+            $this->noteVoided($record['invoiceId'], self::string($found['IIS_Number'] ?? null));
 
             return ['ok' => true, 'message' => $this->shown(static fn (): string => AdminText::t('綠界已有此發票且已作廢，紀錄已更新。'))];
         }
@@ -693,13 +702,30 @@ final class Issuer
 
         if ($this->config->noteOnInvoice) {
             try {
-                $this->data->appendNote($record['invoiceId'], '電子發票號碼：' . $invoiceNo);
+                $this->data->appendNote($record['invoiceId'], self::NOTE_PREFIX . $invoiceNo);
             } catch (\Throwable $e) {
                 self::log('帳單 #' . $record['invoiceId'] . ' 的備註未能更新（' . get_class($e) . '）');
             }
         }
 
         return ['ok' => true, 'message' => $this->shown(static fn (): string => AdminText::t('已開立發票 %s。', $invoiceNo))];
+    }
+
+    /**
+     * 發票作廢後，於帳單備註的發票號碼加上已作廢的標示。備註沒有該發票號碼時不變更。
+     */
+    private function noteVoided(int $invoiceId, string $invoiceNo): void
+    {
+        if ($invoiceNo === '') {
+            return;
+        }
+
+        try {
+            $line = self::NOTE_PREFIX . substr($invoiceNo, 0, 10);
+            $this->data->replaceNote($invoiceId, $line, $line . self::NOTE_VOID);
+        } catch (\Throwable $e) {
+            self::log('帳單 #' . $invoiceId . ' 的備註未能更新（' . get_class($e) . '）');
+        }
     }
 
     /**
@@ -731,18 +757,19 @@ final class Issuer
         $this->store->markFailed($record['id'], $message, $now);
         self::log('帳單 #' . $record['invoiceId'] . ' 的發票開立失敗：' . $message);
 
+        $subject = '綠界電子發票：開立失敗（帳單 #' . $record['invoiceId'] . '）';
+        $html = '<p>帳單 #' . $record['invoiceId'] . ' 的電子發票未能開立。</p>'
+            . '<p>原因：' . Checkout::e($message) . '</p>'
+            . '<p>請至 WHMCS 後台「Addons → 綠界 ECPay 電子發票」確認，修正資料後可重新開立。</p>';
+
         if ($this->config->notifyFailure && $this->notifier !== null) {
             try {
-                $this->notifier->notify(
-                    '綠界電子發票：開立失敗（帳單 #' . $record['invoiceId'] . '）',
-                    '<p>帳單 #' . $record['invoiceId'] . ' 的電子發票未能開立。</p>'
-                        . '<p>原因：' . Checkout::e($message) . '</p>'
-                        . '<p>請至 WHMCS 後台「Addons → 綠界 ECPay 電子發票」確認，修正資料後可重新開立。</p>'
-                );
+                $this->notifier->notify($subject, $html);
             } catch (\Throwable $e) {
                 self::log('開立失敗的通知未能寄出（' . get_class($e) . '）');
             }
         }
+        Webhook::push($this->webhook, Webhook::INVOICE, $subject, $html, $now);
 
         return self::no($this->shown(static fn (): string => AdminText::shown($message)));
     }
@@ -972,9 +999,6 @@ final class Issuer
     }
 
     /**
-     * @return array{ok: bool, message: string}
-     */
-    /**
      * 請求失敗時可否重試：確定未送達或遭限制頻率時可重試，其餘為結果不明。
      *
      * @return array{retry?: bool, unknown?: bool}
@@ -994,6 +1018,9 @@ final class Issuer
         return $this->pageLocale === null ? $text() : AdminText::with($this->pageLocale, $text);
     }
 
+    /**
+     * @return array{ok: false, message: string}
+     */
     private static function no(string $message): array
     {
         return ['ok' => false, 'message' => $message];

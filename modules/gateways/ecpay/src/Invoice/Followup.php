@@ -308,7 +308,7 @@ final class Followup
     /**
      * 線上開立折讓。買方於通知信同意後，折讓才成立。
      *
-     * @return array{ok: bool, message: string}
+     * @return array{ok: bool, message: string, retry?: bool, unknown?: bool}
      */
     public function onlineAllowance(int $id, int $amount, string $reason, string $itemName, int $now, string $part = ''): array
     {

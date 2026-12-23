@@ -1,0 +1,56 @@
+name: 問題回報（Bug report）
+description: 模組的行為與說明文件不符，或出現錯誤。
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        送出前請確認：
+
+        - 已使用最新發布的版本重現問題。
+        - 內容不含正式環境的特店編號、HashKey、HashIV、Webhook 網址、Bot Token、客戶資料與完整的通知內容。
+        - 安全性漏洞不在此回報，請依 [SECURITY.md](../blob/main/SECURITY.md) 的方式處理。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 問題描述（Description）
+      description: 實際發生的情況，以及預期的結果。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟（Steps to reproduce）
+      description: 包含付款方式、是否為測試模式，以及操作的頁面。
+      placeholder: |
+        1. 以測試模式啟用「綠界 ECPay - ATM」
+        2. 於帳單頁按下付款按鈕
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: 診斷報告（Diagnostic report）
+      description: 於 WHMCS 後台 Addons > 綠界 ECPay 總覽，按下「診斷報告」後複製全文。報告不含金鑰、網址與客戶資料。未啟用總覽 addon 模組時，請填寫模組版本、WHMCS 版本、PHP 版本與資料庫版本。
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相關紀錄（Logs）
+      description: Gateway Log、Activity Log 或 Module Log 中與問題相關的紀錄。請先遮蔽特店編號、交易編號、信箱與 IP。
+      render: text
+    validations:
+      required: false
+  - type: dropdown
+    id: environment
+    attributes:
+      label: 綠界環境（ECPay environment）
+      options:
+        - 測試環境（Stage）
+        - 正式環境（Production）
+        - 兩者皆有
+    validations:
+      required: true

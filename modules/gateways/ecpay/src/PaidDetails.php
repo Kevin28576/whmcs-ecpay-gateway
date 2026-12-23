@@ -47,7 +47,7 @@ final class PaidDetails
         $details = [];
         foreach (self::RULES as $name => $pattern) {
             $value = $fields[$name] ?? '';
-            if (is_string($value) && preg_match($pattern, $value) === 1) {
+            if (preg_match($pattern, $value) === 1) {
                 $details[$name] = $value;
             }
         }
@@ -63,7 +63,7 @@ final class PaidDetails
     public static function paidAt(array $fields): ?int
     {
         $value = $fields['PaymentDate'] ?? '';
-        if (!is_string($value) || preg_match('#\A\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\z#', $value) !== 1) {
+        if (preg_match('#\A\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\z#', $value) !== 1) {
             return null;
         }
 

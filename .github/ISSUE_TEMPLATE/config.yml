@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全性漏洞（Security vulnerability）
+    url: https://github.com/Kevin28576/whmcs-ecpay-gateway/security/advisories/new
+    about: 請勿於公開的 Issue 揭露漏洞細節，回報方式見 SECURITY.md。
+  - name: 綠界 API 技術文件（ECPay API documentation）
+    url: https://developers.ecpay.com.tw/
+    about: 綠界帳號、開通付款方式與 API 規格的問題，請洽綠界科技。

@@ -1,0 +1,25 @@
+name: 功能建議（Feature request）
+description: 建議新增或調整功能。
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 需求情境（Use case）
+      description: 目前遇到的情況，以及現有功能不足之處。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建議的做法（Proposal）
+      description: 期望的行為。涉及綠界 API 時，請附上綠界技術文件的網址。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 其他做法（Alternatives）
+      description: 考慮過的替代方式，或目前的因應方式。
+    validations:
+      required: false

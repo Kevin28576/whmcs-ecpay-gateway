@@ -27,8 +27,6 @@ final class Payload
     }
 
     /**
-     * @param list<array<string, mixed>> $items
-     *
      * @return array<string, mixed>
      */
     public static function issue(
