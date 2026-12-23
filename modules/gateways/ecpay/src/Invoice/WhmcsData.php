@@ -1,0 +1,283 @@
+<?php
+
+declare(strict_types=1);
+
+namespace WhmcsEcpay\Invoice;
+
+use PDO;
+use WhmcsEcpay\BaseAmount;
+use WhmcsEcpay\TradeStore;
+
+if (!defined('WHMCS')) {
+    exit('This file cannot be accessed directly');
+}
+
+/**
+ * 開立發票所需的 WHMCS 資料：帳單、帳單項目、客戶與客戶的 Custom Client Fields。
+ */
+final class WhmcsData
+{
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    public static function fromWhmcs(): self
+    {
+        return new self(\WHMCS\Database\Capsule::connection()->getPdo());
+    }
+
+    /**
+     * @return array{id: int, clientId: int, status: string, total: string, subtotal: string, credit: string, tax: string, tax2: string, taxRate: string, taxRate2: string}|null
+     */
+    public function invoice(int $invoiceId): ?array
+    {
+        $row = $this->row('SELECT * FROM tblinvoices WHERE id = ? LIMIT 1', [$invoiceId]);
+        if ($row === null) {
+            return null;
+        }
+
+        return [
+            'id' => $invoiceId,
+            'clientId' => (int) ($row['userid'] ?? 0),
+            'status' => (string) ($row['status'] ?? ''),
+            'total' => (string) ($row['total'] ?? '0'),
+            'subtotal' => (string) ($row['subtotal'] ?? '0'),
+            'credit' => (string) ($row['credit'] ?? '0'),
+            'tax' => (string) ($row['tax'] ?? '0'),
+            'tax2' => (string) ($row['tax2'] ?? '0'),
+            'taxRate' => (string) ($row['taxrate'] ?? '0'),
+            'taxRate2' => (string) ($row['taxrate2'] ?? '0'),
+        ];
+    }
+
+    /**
+     * @return list<array{description: string, amount: string, taxed: bool}>
+     */
+    public function items(int $invoiceId): array
+    {
+        $statement = $this->run('SELECT description, amount, taxed FROM tblinvoiceitems WHERE invoiceid = ? ORDER BY id ASC', [$invoiceId]);
+
+        return array_map(static fn (array $row): array => [
+            'description' => (string) ($row['description'] ?? ''),
+            'amount' => (string) ($row['amount'] ?? '0'),
+            'taxed' => (int) ($row['taxed'] ?? 0) === 1,
+        ], $statement->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * @return array<string, string>|null 客戶資料，鍵為 tblclients 的欄位名稱
+     */
+    public function client(int $clientId): ?array
+    {
+        $row = $this->row('SELECT * FROM tblclients WHERE id = ? LIMIT 1', [$clientId]);
+        if ($row === null) {
+            return null;
+        }
+
+        $client = [];
+        foreach ($row as $key => $value) {
+            if (is_string($key) && is_scalar($value)) {
+                $client[$key] = (string) $value;
+            }
+        }
+
+        return $client;
+    }
+
+    /** 客戶的幣別代碼；查不到時回傳空字串。 */
+    public function currency(int $clientId): string
+    {
+        $row = $this->row(
+            'SELECT c.code FROM tblclients u JOIN tblcurrencies c ON c.id = u.currency WHERE u.id = ? LIMIT 1',
+            [$clientId]
+        );
+
+        return $row === null ? '' : strtoupper((string) $row['code']);
+    }
+
+    /**
+     * 客戶的 Custom Client Fields。欄位名稱含「|」時取其前段，並轉為小寫作為鍵。
+     *
+     * @return array<string, string>
+     */
+    public function customFields(int $clientId): array
+    {
+        try {
+            $rows = $this->run(
+                "SELECT f.fieldname, v.value
+                   FROM tblcustomfields f
+                   JOIN tblcustomfieldsvalues v ON v.fieldid = f.id
+                  WHERE f.type = 'client' AND v.relid = ?",
+                [$clientId]
+            )->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $fields = [];
+        foreach ($rows as $row) {
+            $name = trim(explode('|', (string) $row['fieldname'], 2)[0]);
+            if ($name !== '') {
+                $fields[mb_strtolower($name, 'UTF-8')] = (string) $row['value'];
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * 各帳單目前的狀態。
+     *
+     * @param list<int> $invoiceIds
+     *
+     * @return array<int, string>
+     */
+    public function statuses(array $invoiceIds): array
+    {
+        if ($invoiceIds === []) {
+            return [];
+        }
+
+        $rows = $this->run(
+            'SELECT id, status FROM tblinvoices WHERE id IN (' . implode(', ', array_fill(0, count($invoiceIds), '?')) . ')',
+            array_values($invoiceIds)
+        )->fetchAll(PDO::FETCH_ASSOC);
+
+        $statuses = [];
+        foreach ($rows as $row) {
+            $statuses[(int) $row['id']] = (string) $row['status'];
+        }
+
+        return $statuses;
+    }
+
+    /**
+     * 各帳單已退款的金額（tblaccounts 的 amountout 合計）。讀取失敗時視為沒有退款。
+     *
+     * @param list<int> $invoiceIds
+     *
+     * @return array<int, float> 以帳單編號為鍵，金額為帳單的幣別，僅含有退款的帳單
+     */
+    public function refunded(array $invoiceIds): array
+    {
+        if ($invoiceIds === []) {
+            return [];
+        }
+
+        try {
+            $rows = $this->run(
+                'SELECT invoiceid, SUM(amountout) AS total FROM tblaccounts
+                  WHERE invoiceid IN (' . implode(', ', array_fill(0, count($invoiceIds), '?')) . ')
+                  GROUP BY invoiceid',
+                array_values($invoiceIds)
+            )->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $refunded = [];
+        foreach ($rows as $row) {
+            $amount = round((float) $row['total'], 2);
+            if ($amount > 0) {
+                $refunded[(int) $row['invoiceid']] = $amount;
+            }
+        }
+
+        return $refunded;
+    }
+
+    /** WHMCS 的 Tax Configuration 是否啟用 Tax Support。 */
+    public function taxEnabled(): bool
+    {
+        try {
+            $row = $this->row('SELECT value FROM tblconfiguration WHERE setting = ? LIMIT 1', ['TaxEnabled']);
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return $row !== null && in_array(strtolower(trim((string) $row['value'])), ['on', '1', 'true', 'yes'], true);
+    }
+
+    /**
+     * 外幣帳單經由綠界換算為新臺幣收款的合計。
+     *
+     * @return array{twd: int, cents: int, currency: string}|null 沒有換算收款的紀錄，或各筆的幣別不一致時為 null
+     */
+    public function convertedPayment(int $invoiceId): ?array
+    {
+        try {
+            $rows = $this->run(
+                'SELECT trade_amt, base_amount FROM ' . TradeStore::TABLE . '
+                  WHERE invoice_id = ? AND status IN (?, ?) AND base_amount <> ?',
+                [$invoiceId, TradeStore::STATUS_PAID, TradeStore::STATUS_PROCESSING, '']
+            )->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        $twd = 0;
+        $cents = 0;
+        $currency = '';
+        foreach ($rows as $row) {
+            $base = BaseAmount::parse((string) $row['base_amount']);
+            if ($base === null || ($currency !== '' && $base->currency !== $currency)) {
+                return null;
+            }
+
+            $currency = $base->currency;
+            $cents += $base->cents;
+            $twd += (int) $row['trade_amt'];
+        }
+
+        return $currency === '' ? null : ['twd' => $twd, 'cents' => $cents, 'currency' => $currency];
+    }
+
+    /** 帳單所屬的客戶編號；查無帳單時為 0。 */
+    public function invoiceOwner(int $invoiceId): int
+    {
+        $row = $this->row('SELECT userid FROM tblinvoices WHERE id = ? LIMIT 1', [$invoiceId]);
+
+        return $row === null ? 0 : (int) ($row['userid'] ?? 0);
+    }
+
+    /** 於帳單備註加上一行文字；已有相同內容時不重複加入。 */
+    public function appendNote(int $invoiceId, string $line): void
+    {
+        $row = $this->row('SELECT notes FROM tblinvoices WHERE id = ? LIMIT 1', [$invoiceId]);
+        if ($row === null) {
+            return;
+        }
+
+        $notes = (string) ($row['notes'] ?? '');
+        if (str_contains($notes, $line)) {
+            return;
+        }
+
+        $this->run('UPDATE tblinvoices SET notes = ? WHERE id = ?', [ltrim($notes . "\n" . $line, "\n"), $invoiceId]);
+    }
+
+    /**
+     * @param list<mixed> $args
+     *
+     * @return array<string, mixed>|null
+     */
+    private function row(string $sql, array $args): ?array
+    {
+        $row = $this->run($sql, $args)->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @param list<mixed> $args
+     */
+    private function run(string $sql, array $args): \PDOStatement
+    {
+        $statement = $this->pdo->prepare($sql);
+        if ($statement === false || $statement->execute($args) === false) {
+            throw new \RuntimeException('Database query failed');
+        }
+
+        return $statement;
+    }
+}

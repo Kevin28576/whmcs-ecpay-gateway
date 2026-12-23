@@ -1,0 +1,51 @@
+name: Lint
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.2', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: none
+
+      # PHP 8.1 以上檢查全部檔案；較舊的版本只檢查版本不足時仍會被載入的檔案。
+      - name: 語法檢查
+        run: |
+          set -euo pipefail
+          if php -r 'exit(PHP_VERSION_ID >= 80100 ? 0 : 1);'; then
+            files=$(find modules includes -name '*.php' | sort)
+          else
+            files=$( (find modules includes -name '*.php' -not -path 'modules/gateways/ecpay/src/*'; echo modules/gateways/ecpay/src/Entry.php) | sort)
+          fi
+          status=0
+          for file in $files; do
+            php -l "$file" > /dev/null || status=1
+          done
+          echo "已檢查 $(echo "$files" | wc -l) 個檔案"
+          exit $status
+
+      - name: 直接存取防護
+        run: |
+          set -euo pipefail
+          missing=$(grep -L "defined('WHMCS')" modules/gateways/ecpay/bootstrap.php $(find modules/gateways/ecpay/src -name '*.php') || true)
+          if [ -n "$missing" ]; then
+            echo "下列檔案缺少直接存取防護："
+            echo "$missing"
+            exit 1
+          fi

@@ -1,0 +1,24 @@
+# 作業系統
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 編輯器
+.idea/
+.vscode/
+*.swp
+*~
+
+# 相依套件與建置產物
+/vendor/
+/node_modules/
+*.zip
+
+# 設定與機密
+.env
+.env.*
+*.key
+*.pem
+
+# 紀錄
+*.log

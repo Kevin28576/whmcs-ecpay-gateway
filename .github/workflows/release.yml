@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: 打包並建立 Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+          tools: none
+
+      - name: 語法檢查
+        run: |
+          set -euo pipefail
+          status=0
+          for file in $(find modules includes -name '*.php' | sort); do
+            php -l "$file" > /dev/null || status=1
+          done
+          exit $status
+
+      # 壓縮檔的內容對應 WHMCS 的根目錄，解壓縮後直接上傳即可。
+      - name: 打包
+        run: |
+          set -euo pipefail
+          name="whmcs-ecpay-gateway-${GITHUB_REF_NAME#v}"
+          zip -r -X "$name.zip" modules includes README.md README.en.md CHANGELOG.md LICENSE
+          sha256sum "$name.zip" > "$name.zip.sha256"
+          echo "PACKAGE=$name.zip" >> "$GITHUB_ENV"
+
+      # 版本說明取自 CHANGELOG.md 中對應版本的段落。
+      - name: 版本說明
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          awk -v version="$version" '
+            /^## / {
+              rest = substr($0, 4 + length(version))
+              found = (index($0, "## " version) == 1 && rest !~ /^[0-9.]/)
+              next
+            }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md 沒有 $version 的段落"
+            exit 1
+          fi
+
+      - name: 建立 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" "$PACKAGE" "$PACKAGE.sha256" \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            --verify-tag
