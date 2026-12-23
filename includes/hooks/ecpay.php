@@ -5,12 +5,14 @@
  *
  * - AfterCronJob：每次排程執行時，查詢漏接通知的訂單、寄送繳費期限提醒並執行每日對帳。
  * - AdminInvoicesControlsOutput：於後台帳單頁顯示該帳單的綠界交易紀錄。
+ * - PreDeleteClient：刪除客戶前，清除其交易紀錄中的繳費資訊與付款明細。
  *
  * 安裝時將本檔上傳至 WHMCS 的 includes/hooks/。
  *
  * @see https://developers.whmcs.com/hooks/
  * @see https://developers.whmcs.com/hooks-reference/cron/
  * @see https://developers.whmcs.com/hooks-reference/output/
+ * @see https://developers.whmcs.com/hooks-reference/client/#predeleteclient
  */
 
 if (!defined('WHMCS')) {
@@ -75,4 +77,16 @@ add_hook('AdminInvoicesControlsOutput', 1, function ($vars) {
     }
 
     return '';
+});
+
+add_hook('PreDeleteClient', 1, function ($vars) {
+    try {
+        if (ecpay_hook_load()) {
+            \WhmcsEcpay\Entry::clientDeleted($vars);
+        }
+    } catch (\Throwable $e) {
+        if (function_exists('logActivity')) {
+            logActivity('ECPay client deletion: ' . get_class($e));
+        }
+    }
 });

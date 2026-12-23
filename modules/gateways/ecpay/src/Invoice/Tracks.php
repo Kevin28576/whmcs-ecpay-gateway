@@ -8,6 +8,7 @@ use WhmcsEcpay\AdminNotifier;
 use WhmcsEcpay\AdminText;
 use WhmcsEcpay\ApiException;
 use WhmcsEcpay\StateStore;
+use WhmcsEcpay\Webhook;
 
 if (!defined('WHMCS')) {
     exit('This file cannot be accessed directly');
@@ -39,6 +40,7 @@ final class Tracks
         private readonly Config $config,
         private readonly StateStore $state,
         private readonly ?AdminNotifier $notifier = null,
+        private readonly ?\Closure $webhook = null,
     ) {
     }
 
@@ -155,11 +157,11 @@ final class Tracks
         $this->state->prune(self::ALERT_PREFIX, $now - 400 * 86400);
 
         $summary = $this->check($now);
-        if (!$this->config->notifyTracks) {
+        if (!$this->config->notifyTracks && $this->webhook === null) {
             return;
         }
 
-        // 提醒以特店與期別區分；寄出後才登記，未寄出時隔日再試。
+        // 提醒以特店與期別區分；通知信或 Webhook 任一送達後才登記，皆未送達時隔日再試。
         $key = self::ALERT_PREFIX . $this->config->merchantId . ':' . $summary['year'] . '-' . $summary['term'];
         // 信件內容固定為中文。
         $stock = AdminText::with(AdminText::ZH, static fn (): string => self::describe($summary));
@@ -170,7 +172,8 @@ final class Tracks
                 '綠界電子發票：字軌存量不足',
                 '<p>' . $stock . '。</p>'
                     . '<p>使用中的字軌低於設定的 ' . number_format($threshold) . ' 張。號碼用完後，發票會保留於待開立並由排程重試。'
-                    . '請至綠界廠商管理後台新增或啟用字軌。</p>'
+                    . '請至綠界廠商管理後台新增或啟用字軌。</p>',
+                $now
             )
         ) {
             $this->state->claim($key . ':low', $now);
@@ -179,7 +182,8 @@ final class Tracks
             $summary['next'] === 0 && $this->state->get($key . ':next') === null
             && $this->alert(
                 '綠界電子發票：下一期尚未設定字軌',
-                '<p>本期即將結束，綠界尚無下一期可用的字軌。請至綠界廠商管理後台完成下一期的字軌設定。</p>'
+                '<p>本期即將結束，綠界尚無下一期可用的字軌。請至綠界廠商管理後台完成下一期的字軌設定。</p>',
+                $now
             )
         ) {
             $this->state->claim($key . ':next', $now);
@@ -259,22 +263,21 @@ final class Tracks
         return self::remaining($reply['InvoiceInfo'] ?? null, $this->config->productServiceId);
     }
 
-    /** @return bool 是否已寄出 */
-    private function alert(string $subject, string $html): bool
+    /** @return bool 通知信或 Webhook 是否已送達 */
+    private function alert(string $subject, string $html, int $now): bool
     {
-        if ($this->notifier === null) {
-            return false;
-        }
-
-        try {
-            return $this->notifier->notify($subject, $html);
-        } catch (\Throwable $e) {
-            if (function_exists('logActivity')) {
-                logActivity('ECPay 電子發票：字軌提醒未能寄出（' . get_class($e) . '）');
+        $sent = false;
+        if ($this->config->notifyTracks && $this->notifier !== null) {
+            try {
+                $sent = $this->notifier->notify($subject, $html);
+            } catch (\Throwable $e) {
+                if (function_exists('logActivity')) {
+                    logActivity('ECPay 電子發票：字軌提醒未能寄出（' . get_class($e) . '）');
+                }
             }
-
-            return false;
         }
+
+        return Webhook::push($this->webhook, Webhook::INVOICE, $subject, $html, $now) || $sent;
     }
 
     private static function number(mixed $value): ?int

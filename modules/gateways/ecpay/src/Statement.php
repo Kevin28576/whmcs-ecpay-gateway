@@ -103,7 +103,7 @@ final class Statement
      *
      * @return list<string>
      */
-    private static function fields(string $line): array
+    public static function fields(string $line): array
     {
         $fields = [];
         $length = strlen($line);
@@ -187,7 +187,8 @@ final class Statement
         return null;
     }
 
-    private static function clean(string $text): string
+    /** 去除控制字元與角括號，並限制長度。 */
+    public static function clean(string $text): string
     {
         $text = trim((string) preg_replace('/[\x00-\x1F\x7F<>]+/u', ' ', $text));
 

@@ -8,7 +8,7 @@
  * - AdminInvoicesControlsOutput：於後台帳單頁顯示該帳單的發票狀態。
  * - ClientAreaPageViewInvoice：提供客戶中心帳單頁樣板可用的發票資料（{$ecpayInvoice}）。
  * - ClientAreaPrimaryNavbar：於客戶中心的 Billing 選單加入發票列表頁。
- * - PreDeleteClient：刪除客戶前，刪除該客戶儲存的發票開立方式。
+ * - PreDeleteClient：刪除客戶前，刪除該客戶儲存的發票開立方式，並清除發票紀錄的買方欄位。
  *
  * @see https://developers.whmcs.com/addon-modules/hooks/
  * @see https://developers.whmcs.com/hooks-reference/client-area-interface/

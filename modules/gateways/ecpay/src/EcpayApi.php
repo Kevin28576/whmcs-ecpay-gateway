@@ -24,6 +24,7 @@ final class EcpayApi
     public const CREDIT_DETAIL_PATH = '/CreditDetail/QueryTrade/V2';
     public const CVS_BARCODE_PATH = '/1.0.0/Cashier/QueryCVSBarcode';
     public const STATEMENT_PATH = '/PaymentMedia/TradeNoAio';
+    public const FUNDING_PATH = '/CreditDetail/FundingReconDetail';
 
     /** 退刷 */
     public const ACTION_REFUND = 'R';
@@ -88,6 +89,45 @@ final class EcpayApi
         $fields[CheckMacValue::FIELD] = CheckMacValue::generate($fields, $settings->hashKey, $settings->hashIv);
 
         $response = $this->http->download($settings->vendorHost() . self::STATEMENT_PATH, $fields);
+        if ($response['status'] !== 200) {
+            throw new ApiException('Unexpected HTTP status ' . $response['status']);
+        }
+
+        return $response['body'];
+    }
+
+    /**
+     * 下載信用卡撥款對帳檔，範圍為指定日期撥款至特店綠界帳戶的交易。
+     *
+     * 回應不含檢查碼，內容僅供查核。綠界於銀行營業日 14:00 後提供資料，
+     * 且須先於綠界廠商管理後台的「系統介接設定」加入主機的對外 IP。測試環境不提供此 API。
+     *
+     * @see https://developers.ecpay.com.tw/2898/
+     *
+     * @param string $date 撥款入帳日期（yyyy-MM-dd，臺灣時間）
+     *
+     * @return string CSV 內容
+     *
+     * @throws ApiException 測試模式、無法連線或回應非 HTTP 200
+     */
+    public function funding(Settings $settings, string $date): string
+    {
+        if ($settings->testMode) {
+            throw new ApiException('Not available in the stage environment', notSent: true);
+        }
+
+        $fields = [
+            'MerchantID' => $settings->merchantId,
+            // enter：依撥款至特店綠界帳戶的日期
+            'PayDateType' => 'enter',
+            'StartDate' => $date,
+            'EndDate' => $date,
+            // 2：UTF-8
+            'CharSet' => '2',
+        ];
+        $fields[CheckMacValue::FIELD] = CheckMacValue::generate($fields, $settings->hashKey, $settings->hashIv);
+
+        $response = $this->http->download($settings->apiHost() . self::FUNDING_PATH, $fields);
         if ($response['status'] !== 200) {
             throw new ApiException('Unexpected HTTP status ' . $response['status']);
         }

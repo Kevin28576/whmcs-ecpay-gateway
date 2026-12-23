@@ -15,6 +15,24 @@ if (!defined('WHMCS')) {
  */
 final class Retention
 {
+    /**
+     * PreDeleteClient：清除該客戶各帳單交易紀錄中的繳費資訊、付款明細與超商條碼。
+     *
+     * @param array<mixed> $vars
+     */
+    public static function clientDeleted(array $vars): void
+    {
+        $clientId = is_numeric($vars['userid'] ?? null) ? (int) $vars['userid'] : 0;
+        if ($clientId < 1) {
+            return;
+        }
+
+        $cleared = TradeStore::fromWhmcs()->forgetClient($clientId);
+        if ($cleared > 0 && function_exists('logActivity')) {
+            logActivity('ECPay：客戶 #' . $clientId . ' 已刪除，已清除 ' . $cleared . ' 筆交易紀錄的繳費資訊與付款明細');
+        }
+    }
+
     /** 保留月數的下限與上限。 */
     public const MIN_MONTHS = 6;
     public const MAX_MONTHS = 120;

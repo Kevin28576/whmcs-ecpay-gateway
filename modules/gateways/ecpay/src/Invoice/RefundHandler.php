@@ -7,6 +7,7 @@ namespace WhmcsEcpay\Invoice;
 use WhmcsEcpay\AdminNotifier;
 use WhmcsEcpay\AdminText;
 use WhmcsEcpay\Checkout;
+use WhmcsEcpay\Webhook;
 
 if (!defined('WHMCS')) {
     exit('This file cannot be accessed directly');
@@ -36,6 +37,7 @@ final class RefundHandler
         private readonly Followup $followup,
         private readonly Config $config,
         private readonly ?AdminNotifier $notifier = null,
+        private readonly ?\Closure $webhook = null,
     ) {
     }
 
@@ -203,18 +205,19 @@ final class RefundHandler
         $this->store->markRefundChecked($record['id'], $refunded, AdminText::zh('退款後自動處理未完成：%s', $reason), $now);
         self::log('帳單 #' . $record['invoiceId'] . ' 已退款，發票 ' . $record['invoiceNo'] . ' 未能自動處理：' . $reason);
 
+        $subject = '綠界電子發票：退款後未能自動處理（帳單 #' . $record['invoiceId'] . '）';
+        $html = '<p>帳單 #' . $record['invoiceId'] . ' 已退款，發票 ' . Checkout::e($record['invoiceNo']) . ' 未能自動作廢或折讓。</p>'
+            . '<p>原因：' . Checkout::e($reason) . '</p>'
+            . '<p>請至 WHMCS 後台「Addons → 綠界 ECPay 電子發票」的「待處理」確認。</p>';
+
         if ($this->config->notifyRefund && $this->notifier !== null) {
             try {
-                $this->notifier->notify(
-                    '綠界電子發票：退款後未能自動處理（帳單 #' . $record['invoiceId'] . '）',
-                    '<p>帳單 #' . $record['invoiceId'] . ' 已退款，發票 ' . Checkout::e($record['invoiceNo']) . ' 未能自動作廢或折讓。</p>'
-                        . '<p>原因：' . Checkout::e($reason) . '</p>'
-                        . '<p>請至 WHMCS 後台「Addons → 綠界 ECPay 電子發票」的「待處理」確認。</p>'
-                );
+                $this->notifier->notify($subject, $html);
             } catch (\Throwable $e) {
                 self::log('退款處理的通知未能寄出（' . get_class($e) . '）');
             }
         }
+        Webhook::push($this->webhook, Webhook::INVOICE, $subject, $html, $now);
 
         return true;
     }
