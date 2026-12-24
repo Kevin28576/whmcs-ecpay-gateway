@@ -20,11 +20,14 @@ final class FormBody
     private const MAX_VALUE_BYTES = 1024;
 
     /**
+     * @param int $maxBytes      請求內容的長度上限
+     * @param int $maxValueBytes 單一欄位值的長度上限
+     *
      * @return array<string, string>|null 格式不合時回傳 null
      */
-    public static function parse(string $raw): ?array
+    public static function parse(string $raw, int $maxBytes = self::MAX_BYTES, int $maxValueBytes = self::MAX_VALUE_BYTES): ?array
     {
-        if ($raw === '' || strlen($raw) > self::MAX_BYTES) {
+        if ($raw === '' || strlen($raw) > $maxBytes) {
             return null;
         }
 
@@ -45,7 +48,7 @@ final class FormBody
             if (array_key_exists($name, $fields)) {
                 return null;
             }
-            if (strlen($value) > self::MAX_VALUE_BYTES || preg_match('//u', $value) !== 1) {
+            if (strlen($value) > $maxValueBytes || preg_match('//u', $value) !== 1) {
                 return null;
             }
 
