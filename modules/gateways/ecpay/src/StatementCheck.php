@@ -12,6 +12,7 @@ if (!defined('WHMCS')) {
  * 每日對帳：下載綠界的對帳媒體檔，與模組的交易紀錄及 WHMCS 的入帳紀錄比對。由 WHMCS 排程執行。
  *
  * 對帳檔不含檢查碼，結果僅寫入 Gateway Log 並通知管理員，不據以入帳或退款。
+ * 同一筆差異僅回報一次；管理員於總覽頁標示為已處理的差異不再計入待處理事項，亦不重複回報。
  * 收過模擬付款通知的交易不列入差異。
  *
  * @see https://developers.ecpay.com.tw/2896/
@@ -20,6 +21,12 @@ final class StatementCheck
 {
     /** 已回報的差異在狀態紀錄表中的名稱前綴。 */
     public const STATE_PREFIX = 'diff:';
+
+    /** 已標示為已處理的差異在狀態紀錄表中的名稱前綴。 */
+    public const DONE_PREFIX = 'diff-done:';
+
+    /** 差異種類與識別值合計的長度上限，加上任一前綴皆不超過紀錄名稱的長度。 */
+    private const RECORD_MAX = 90;
 
     /** 對帳範圍：執行日之前的天數（依付款日期）。 */
     public const DAYS = 3;
@@ -46,6 +53,53 @@ final class StatementCheck
     private const PENDING_DONE = 'done';
     private const PENDING_WAIT = 'wait';
     private const PENDING_DUE = 'due';
+
+    /**
+     * 登記一筆差異。已登記或已標示為已處理者回傳 false。
+     *
+     * @param string $key 差異種類與識別值
+     *
+     * @throws \Throwable 無法讀取或寫入紀錄時
+     */
+    public static function register(StateStore $state, string $key, int $now): bool
+    {
+        $done = self::DONE_PREFIX . $key;
+        if ($state->read($done) !== null || !$state->claim(self::STATE_PREFIX . $key, $now)) {
+            return false;
+        }
+        // 登記的同時被標示為已處理者不回報，僅保留已處理的紀錄。
+        if ($state->read($done) !== null) {
+            $state->remove(self::STATE_PREFIX . $key);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * 將差異標示為已處理。
+     *
+     * @param string $record 差異種類與識別值，即紀錄名稱去除前綴的部分
+     *
+     * @return bool 查無該差異時回傳 false
+     */
+    public static function settle(StateStore $state, string $record): bool
+    {
+        return self::record($record) && $state->move(self::STATE_PREFIX . $record, self::DONE_PREFIX . $record);
+    }
+
+    /** 將已處理的差異還原為未處理。查無該差異時回傳 false。 */
+    public static function reopen(StateStore $state, string $record): bool
+    {
+        return self::record($record) && $state->move(self::DONE_PREFIX . $record, self::STATE_PREFIX . $record);
+    }
+
+    private static function record(string $record): bool
+    {
+        return strlen($record) <= self::RECORD_MAX
+            && preg_match('/\A[a-z]+(?:-[a-z]+)*:[0-9A-Za-z:._\-]+\z/', $record) === 1;
+    }
 
     /**
      * @param list<string> $prefixes 同一特店各付款方式設定的交易編號前綴
@@ -78,6 +132,51 @@ final class StatementCheck
         }
 
         $store = TradeStore::fromWhmcs();
+        $merchants = self::merchants(
+            $store,
+            static fn (Settings $settings): bool => $settings->dailyStatement && $settings->canRecord()
+        );
+
+        $api = new EcpayApi(new CurlHttpClient());
+        $unfinished = false;
+
+        foreach ($merchants as $merchant) {
+            $check = new self(
+                $merchant['settings'],
+                $store,
+                $state,
+                $merchant['ledger'],
+                $api,
+                Alerts::forSettings($merchant['settings']),
+                $merchant['prefixes']
+            );
+
+            $pending = $check->pending($now);
+            if ($pending === self::PENDING_DONE) {
+                continue;
+            }
+
+            $unfinished = true;
+            if ($pending === self::PENDING_DUE) {
+                $check->run($now);
+                break;
+            }
+        }
+
+        if (!$unfinished) {
+            $state->put(self::DAY_STATE, $today, $now);
+        }
+    }
+
+    /**
+     * 已啟用的付款方式依特店分組，每個特店取第一個符合條件的付款方式設定。沒有符合條件的設定的特店不列入。
+     *
+     * @param \Closure(Settings): bool $eligible
+     *
+     * @return list<array{settings: Settings, ledger: Ledger, prefixes: list<string>}> prefixes 為同一特店各付款方式設定的交易編號前綴
+     */
+    public static function merchants(TradeStore $store, \Closure $eligible): array
+    {
         $active = $store->activeGateways();
 
         /** @var array<string, array{prefixes: list<string>, settings?: Settings, ledger?: Ledger}> $merchants */
@@ -101,7 +200,7 @@ final class StatementCheck
 
                 $key = self::merchantKey($settings);
                 $merchants[$key]['prefixes'][] = $settings->invoicePrefix;
-                if ($settings->dailyStatement && $settings->canRecord() && !isset($merchants[$key]['settings'])) {
+                if ($eligible($settings) && !isset($merchants[$key]['settings'])) {
                     $merchants[$key]['settings'] = $settings;
                     $merchants[$key]['ledger'] = new WhmcsLedger($module, (string) ($params['name'] ?? $module));
                 }
@@ -112,39 +211,18 @@ final class StatementCheck
             }
         }
 
-        $api = new EcpayApi(new CurlHttpClient());
-        $unfinished = false;
-
+        $selected = [];
         foreach ($merchants as $merchant) {
-            if (!isset($merchant['settings'], $merchant['ledger'])) {
-                continue;
-            }
-
-            $check = new self(
-                $merchant['settings'],
-                $store,
-                $state,
-                $merchant['ledger'],
-                $api,
-                Alerts::forSettings($merchant['settings']),
-                array_values(array_unique($merchant['prefixes']))
-            );
-
-            $pending = $check->pending($now);
-            if ($pending === self::PENDING_DONE) {
-                continue;
-            }
-
-            $unfinished = true;
-            if ($pending === self::PENDING_DUE) {
-                $check->run($now);
-                break;
+            if (isset($merchant['settings'], $merchant['ledger'])) {
+                $selected[] = [
+                    'settings' => $merchant['settings'],
+                    'ledger' => $merchant['ledger'],
+                    'prefixes' => array_values(array_unique($merchant['prefixes'])),
+                ];
             }
         }
 
-        if (!$unfinished) {
-            $state->put(self::DAY_STATE, $today, $now);
-        }
+        return $selected;
     }
 
     /**
@@ -337,7 +415,7 @@ final class StatementCheck
         $new = [];
         $repeated = 0;
         foreach ($differences as $key => $line) {
-            if ($this->state->claim(self::STATE_PREFIX . $key, $now)) {
+            if (self::register($this->state, $key, $now)) {
                 $new[] = $line;
             } else {
                 $repeated++;
