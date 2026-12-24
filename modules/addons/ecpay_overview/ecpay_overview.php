@@ -89,7 +89,7 @@ function ecpay_overview_deactivate()
 function ecpay_overview_output($vars)
 {
     if (!ecpay_overview_load()) {
-        echo '<div class="alert alert-warning">找不到綠界金流模組的檔案（modules/gateways/ecpay/），請先上傳金流模組。</div>';
+        echo '<div class="errorbox">找不到綠界金流模組的檔案（modules/gateways/ecpay/），請先上傳金流模組。</div>';
 
         return;
     }
