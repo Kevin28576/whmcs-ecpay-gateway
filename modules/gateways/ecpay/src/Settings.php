@@ -187,6 +187,8 @@ final class Settings
         public readonly int $keepMonths,
         public readonly bool $mailAlert = false,
         public readonly bool $statementAlert = false,
+        public readonly bool $fundingStatement = false,
+        public readonly bool $expiredEmail = false,
     ) {
     }
 
@@ -263,6 +265,9 @@ final class Settings
             keepMonths: self::keepMonths(self::positiveInt($params, 'KeepMonths')),
             mailAlert: ($method->hasPaymentInfo() || $method === PaymentMethod::All) && self::flag($params, 'MailAlert'),
             statementAlert: self::flag($params, 'StatementAlert'),
+            // 綠界的測試環境不提供信用卡撥款對帳檔。
+            fundingStatement: !$testMode && self::flag($params, 'FundingStatement'),
+            expiredEmail: ($method->hasPaymentInfo() || $method === PaymentMethod::All) && self::flag($params, 'ExpiredEmail'),
         );
     }
 
@@ -344,6 +349,16 @@ final class Settings
      * 是否填入綠界公開的測試特店或測試金鑰。
      * 未啟用測試模式卻填入這些值時視為尚未設定。
      */
+    /**
+     * 綠界各服務公開的測試特店編號。
+     *
+     * @return list<string>
+     */
+    public static function publicTestMerchants(): array
+    {
+        return self::PUBLIC_TEST_MERCHANT_IDS;
+    }
+
     public function usesPublicTestCredentials(): bool
     {
         return in_array($this->merchantId, self::PUBLIC_TEST_MERCHANT_IDS, true)
