@@ -104,6 +104,7 @@ final class Config
         public readonly string $notifyBase,
         public readonly bool $notifyRefund = false,
         public readonly bool $notifyTracks = false,
+        public readonly string $operatorRoles = '',
     ) {
     }
 
@@ -164,6 +165,7 @@ final class Config
             notifyBase: self::string($values['NotifyUrl'] ?? null),
             notifyRefund: self::flag($values['NotifyRefund'] ?? null),
             notifyTracks: self::flag($values['NotifyTracks'] ?? null),
+            operatorRoles: self::string($values[\WhmcsEcpay\Operators::SETTING] ?? null),
         );
     }
 
@@ -183,6 +185,16 @@ final class Config
      */
     public static function fromWhmcs(PDO $pdo): self
     {
+        return self::fromArray(self::values($pdo));
+    }
+
+    /**
+     * WHMCS 儲存的 addon 模組設定值。模組未啟用或無法讀取時為空陣列。
+     *
+     * @return array<string, string>
+     */
+    public static function values(PDO $pdo): array
+    {
         $values = [];
         try {
             $statement = $pdo->prepare('SELECT setting, value FROM tbladdonmodules WHERE module = ?');
@@ -195,7 +207,7 @@ final class Config
             $values = [];
         }
 
-        return self::fromArray($values);
+        return $values;
     }
 
     public function isConfigured(): bool
@@ -216,6 +228,14 @@ final class Config
         return $this->merchantId === $other->merchantId
             && hash_equals($this->hashKey, $other->hashKey)
             && hash_equals($this->hashIv, $other->hashIv);
+    }
+
+    /** 零稅率原因設定值所對應的選項（原文）。依設定值開頭的代碼判定，與選項文字是否相符無關。 */
+    public static function zeroTaxOption(mixed $value): string
+    {
+        $code = (int) self::zeroTaxCode($value);
+
+        return isset(self::ZERO_TAX_REASONS[$code]) ? $code . ' ' . self::ZERO_TAX_REASONS[$code] : self::ZERO_TAX_REASON_UNSET;
     }
 
     /** 零稅率原因設定值開頭的代碼（71 至 79）；不以代碼開頭時為空字串，即未指定。 */

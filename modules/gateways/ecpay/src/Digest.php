@@ -11,7 +11,7 @@ if (!defined('WHMCS')) {
 /**
  * 寄給管理員的每日摘要：近 24 小時的入帳、異常事件、對帳差異與電子發票的待辦筆數。
  *
- * 每日於指定的時刻（臺灣時間）之後寄送一封；寄送失敗時當日不再重試。
+ * 每日於指定的時刻（臺灣時間）之後寄送一封，並可另傳送至 Webhook；寄送失敗時當日不再重試。
  */
 final class Digest
 {
@@ -35,11 +35,16 @@ final class Digest
         private readonly Widget $summary,
         private readonly StateStore $state,
         private readonly AdminNotifier $notifier,
+        private readonly ?Webhook $webhook = null,
     ) {
     }
 
-    /** 由 addon 模組的設定決定是否寄送。 */
-    public static function runFromWhmcs(int $now): bool
+    /**
+     * 總覽 addon 模組儲存的設定值。模組未啟用時為空陣列。
+     *
+     * @return array<string, string>
+     */
+    public static function values(): array
     {
         $rows = \WHMCS\Database\Capsule::connection()->getPdo()->prepare(
             'SELECT setting, value FROM tbladdonmodules WHERE module = ?'
@@ -51,13 +56,24 @@ final class Digest
             $values[(string) $row['setting']] = (string) $row['value'];
         }
 
+        return $values;
+    }
+
+    /** 由 addon 模組的設定決定是否寄送。 */
+    public static function runFromWhmcs(int $now): bool
+    {
+        $values = self::values();
+
         $mode = self::mode($values['Digest'] ?? null);
-        if ($mode === self::OFF) {
+        $webhookMode = self::mode($values['WebhookDigest'] ?? null);
+        $state = StateStore::fromWhmcs();
+        $webhook = $webhookMode === self::OFF ? null : Webhook::fromValues($values, null, $state);
+        if ($mode === self::OFF && $webhook === null) {
             return false;
         }
 
-        return (new self(Widget::fromWhmcs(), StateStore::fromWhmcs(), new WhmcsAdminNotifier()))
-            ->run($mode, self::hour($values['DigestHour'] ?? null), $now);
+        return (new self(Widget::fromWhmcs(), $state, new WhmcsAdminNotifier(), $webhook))
+            ->run($mode, self::hour($values['DigestHour'] ?? null), $now, $webhookMode);
     }
 
     /** 設定值對應的寄送方式。設定值可為任一後台語言的選項文字。 */
@@ -79,11 +95,17 @@ final class Digest
     }
 
     /**
-     * @return bool 是否已寄出
+     * @param string $mode        通知信的寄送方式
+     * @param string $webhookMode Webhook 的傳送方式；未設定 Webhook 時不傳送
+     *
+     * @return bool 是否已寄出或傳送
      */
-    public function run(string $mode, int $hour, int $now): bool
+    public function run(string $mode, int $hour, int $now, string $webhookMode = self::OFF): bool
     {
-        if ($mode !== self::DAILY && $mode !== self::ATTENTION) {
+        $modes = [self::DAILY, self::ATTENTION];
+        $mail = in_array($mode, $modes, true);
+        $push = $this->webhook !== null && in_array($webhookMode, $modes, true);
+        if (!$mail && !$push) {
             return false;
         }
 
@@ -102,23 +124,37 @@ final class Digest
         $differences = $this->recent(StatementCheck::STATE_PREFIX, $since);
 
         $attention = self::needsAttention($data);
-        if ($mode === self::ATTENTION && !$attention) {
+        $mail = $mail && ($mode === self::DAILY || $attention);
+        $push = $push && ($webhookMode === self::DAILY || $attention);
+        if (!$mail && !$push) {
             return false;
         }
 
-        try {
-            $sent = $this->notifier->notify(
-                '綠界 ECPay：每日摘要（' . $local->format('Y/m/d') . '）' . ($attention ? '，有待處理事項' : ''),
-                self::html($data, $events, $differences, $local->format('Y/m/d H:i'))
-            );
-        } catch (\Throwable $e) {
-            $sent = false;
-        }
-        if (!$sent && function_exists('logActivity')) {
-            logActivity('ECPay 總覽：每日摘要未能寄出，今日不再重試');
+        $subject = '綠界 ECPay：每日摘要（' . $local->format('Y/m/d') . '）' . ($attention ? '，有待處理事項' : '');
+        $body = self::html($data, $events, $differences, $local->format('Y/m/d H:i'))
+            . '<p>詳細內容請至 WHMCS 後台「Addons → 綠界 ECPay 總覽」查看。';
+
+        $sent = false;
+        if ($mail) {
+            try {
+                $sent = $this->notifier->notify($subject, $body . '此信可於 Addon Modules 的「綠界 ECPay 總覽」設定關閉。</p>');
+            } catch (\Throwable $e) {
+                $sent = false;
+            }
+            if (!$sent && function_exists('logActivity')) {
+                logActivity('ECPay 總覽：每日摘要未能寄出，今日不再重試');
+            }
         }
 
-        return $sent;
+        $pushed = false;
+        if ($push && $this->webhook !== null) {
+            $pushed = $this->webhook->deliver($subject, $body . '</p>', Webhook::DIGEST, $now);
+            if (!$pushed && function_exists('logActivity')) {
+                logActivity('ECPay 總覽：每日摘要未能傳送至 Webhook，今日不再重試');
+            }
+        }
+
+        return $sent || $pushed;
     }
 
     /**
@@ -187,7 +223,8 @@ final class Digest
         $html .= self::listing('異常事件', $events, static function (array $record): string {
             [$event, $key] = array_pad(explode(':', $record['name'], 2), 2, '');
 
-            return Alerts::title($event) . '：' . $key . ($record['value'] === Alerts::SENT ? '（已另行通知）' : '');
+            return Alerts::title($event) . '：' . $key
+                . (in_array($record['value'], [Alerts::SENT, Alerts::PUSHED], true) ? '（已另行通知）' : '');
         });
         $html .= self::listing('對帳差異', $differences, static function (array $record): string {
             [$kind, $key] = array_pad(explode(':', $record['name'], 2), 2, '');
@@ -195,8 +232,7 @@ final class Digest
             return Overview::differenceTitle($kind) . '：' . $key;
         });
 
-        return $html . '<p>詳細內容請至 WHMCS 後台「Addons → 綠界 ECPay 總覽」查看。'
-            . '此信可於 Addon Modules 的「綠界 ECPay 總覽」設定關閉。</p>';
+        return $html;
     }
 
     /**

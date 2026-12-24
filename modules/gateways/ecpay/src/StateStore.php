@@ -17,6 +17,10 @@ final class StateStore
 {
     public const TABLE = 'mod_ecpay_state';
 
+    /** 資料表的欄位與索引，供診斷報告檢查資料表結構。 */
+    public const COLUMNS = ['name', 'value', 'updated_at'];
+    public const INDEXES = ['PRIMARY'];
+
     private const NAME_MAX = 100;
 
     private bool $tableReady = false;
@@ -58,7 +62,11 @@ final class StateStore
         return true;
     }
 
-    /** 資料表不存在或沒有這筆紀錄時回傳 null，不建表。 */
+    /**
+     * 資料表不存在或沒有這筆紀錄時回傳 null，不建表。
+     *
+     * @phpstan-impure
+     */
     public function get(string $name): ?string
     {
         try {
@@ -68,6 +76,30 @@ final class StateStore
             )->fetch(PDO::FETCH_ASSOC);
         } catch (\Throwable) {
             return null;
+        }
+
+        return is_array($row) ? (string) $row['value'] : null;
+    }
+
+    /**
+     * 同 get()，但資料表存在而讀取失敗時拋出例外，供不可將讀取失敗視為沒有紀錄的情況使用。
+     *
+     * @phpstan-impure
+     */
+    public function read(string $name): ?string
+    {
+        try {
+            $row = $this->run(
+                'SELECT value FROM ' . self::TABLE . ' WHERE name = ? LIMIT 1',
+                [self::name($name)]
+            )->fetch(PDO::FETCH_ASSOC);
+        } catch (\Throwable $e) {
+            try {
+                $this->run('SELECT name FROM ' . self::TABLE . ' LIMIT 1');
+            } catch (\Throwable) {
+                return null;
+            }
+            throw $e;
         }
 
         return is_array($row) ? (string) $row['value'] : null;
@@ -101,6 +133,56 @@ final class StateStore
                 [$value, $now, $name]
             );
         }
+    }
+
+    /** 更新既有紀錄的內容與時間。紀錄不存在時不新增。 */
+    public function update(string $name, string $value, int $now): void
+    {
+        $this->run(
+            'UPDATE ' . self::TABLE . ' SET value = ?, updated_at = ? WHERE name = ?',
+            [$value, $now, self::name($name)]
+        );
+    }
+
+    /** 刪除指定名稱的紀錄。紀錄不存在或無法寫入時回傳 false。 */
+    public function remove(string $name): bool
+    {
+        try {
+            return $this->run('DELETE FROM ' . self::TABLE . ' WHERE name = ?', [self::name($name)])->rowCount() > 0;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * 變更紀錄的名稱，內容與時間不變。原名稱不存在、新名稱已存在或無法寫入時回傳 false。
+     */
+    public function rename(string $from, string $to): bool
+    {
+        $from = self::name($from);
+        $to = self::name($to);
+
+        try {
+            if ($from === $to || $this->exists($to)) {
+                return false;
+            }
+
+            return $this->run(
+                'UPDATE ' . self::TABLE . ' SET name = ? WHERE name = ?',
+                [$to, $from]
+            )->rowCount() > 0;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * 將紀錄移至另一個名稱。兩個名稱的紀錄並存時刪除原名稱的紀錄；原名稱不存在時回傳 false。
+     */
+    public function move(string $from, string $to): bool
+    {
+        return $this->rename($from, $to)
+            || ($this->get($from) !== null && $this->get($to) !== null && $this->remove($from));
     }
 
     /**
@@ -172,6 +254,9 @@ final class StateStore
         }
     }
 
+    /**
+     * @phpstan-impure
+     */
     private function exists(string $name): bool
     {
         $row = $this->run(

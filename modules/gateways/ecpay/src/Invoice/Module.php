@@ -6,12 +6,15 @@ namespace WhmcsEcpay\Invoice;
 
 use PDO;
 use WhmcsEcpay\AdminText;
+use WhmcsEcpay\AdminUi;
 use WhmcsEcpay\Callback;
 use WhmcsEcpay\Checkout;
 use WhmcsEcpay\CurlHttpClient;
 use WhmcsEcpay\FormBody;
 use WhmcsEcpay\Lang;
+use WhmcsEcpay\Operators;
 use WhmcsEcpay\StateStore;
+use WhmcsEcpay\Webhook;
 use WhmcsEcpay\WhmcsAdminNotifier;
 
 if (!defined('WHMCS')) {
@@ -51,6 +54,16 @@ final class Module
 
             return self::settings();
         });
+    }
+
+    /**
+     * 設定欄位，文字為目前的後台語言。
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public static function fields(): array
+    {
+        return self::settings()['fields'];
     }
 
     /**
@@ -263,6 +276,7 @@ final class Module
                     'Default' => Config::DEFAULT_PREFIX,
                     'Description' => AdminText::t('英數字 6 碼以內。多個 WHMCS 共用同一個特店編號時請設定不同的前綴。'),
                 ],
+                Operators::SETTING => Operators::field(AdminText::t('電子發票頁的操作（開立、作廢、折讓、註銷重開、重寄通知、查詢與設定客戶的開立方式）')),
             ],
         ];
     }
@@ -317,7 +331,7 @@ final class Module
      *
      * @return array<string, string>
      */
-    private static function dropdowns(): array
+    public static function dropdowns(): array
     {
         return [
             'TaxType' => Config::TAX_OPTIONS,
@@ -464,12 +478,17 @@ final class Module
             $adminId = is_scalar($_SESSION['adminid'] ?? null) ? (string) $_SESSION['adminid'] : '';
             $whmcsToken = function_exists('generate_token') ? generate_token('plain') : '';
 
+            $operators = Operators::fromWhmcs($config->operatorRoles);
+            $permitted = $operators->allowed();
+            $warnings = array_merge($warnings, array_values(array_filter([$operators->warning(), $permitted ? '' : Operators::denied()])));
+
             return self::page(
                 $pdo,
                 $config,
-                $sessionId === '' || $adminId === '' ? '' : $sessionId . '|' . $adminId,
+                !$permitted || $sessionId === '' || $adminId === '' ? '' : $sessionId . '|' . $adminId,
                 is_string($whmcsToken) ? $whmcsToken : '',
-                $warnings
+                $warnings,
+                !$permitted
             )->html(
                 is_string($vars['modulelink'] ?? null) ? $vars['modulelink'] : '',
                 $query,
@@ -479,7 +498,7 @@ final class Module
         } catch (\Throwable $e) {
             self::log('後台頁面發生錯誤（' . get_class($e) . '）');
 
-            return '<div class="alert alert-danger">' . AdminText::t('無法顯示頁面，請查看 WHMCS 的 Activity Log。') . '</div>';
+            return AdminUi::box(AdminUi::ERROR, '', AdminText::t('無法顯示頁面，請查看 WHMCS 的 Activity Log。'));
         }
     }
 
@@ -697,7 +716,7 @@ final class Module
     }
 
     /**
-     * PreDeleteClient：刪除該客戶儲存的發票開立方式。
+     * PreDeleteClient：刪除該客戶儲存的發票開立方式，尚未開立的發票不再開立，並清除發票紀錄的買方欄位。
      *
      * @param array<mixed> $vars
      */
@@ -709,8 +728,16 @@ final class Module
         }
 
         $pdo = \WHMCS\Database\Capsule::connection()->getPdo();
-        if ((new Choices($pdo))->delete($clientId) && function_exists('logActivity')) {
+        $deleted = (new Choices($pdo))->delete($clientId);
+        $changed = (new Store($pdo))->forgetClient($clientId, AdminText::zh('客戶已刪除'), time());
+        if (!function_exists('logActivity')) {
+            return;
+        }
+        if ($deleted) {
             logActivity('ECPay 電子發票：客戶 #' . $clientId . ' 已刪除，一併刪除其發票開立方式');
+        }
+        if ($changed > 0) {
+            logActivity('ECPay 電子發票：客戶 #' . $clientId . ' 已刪除，已更新 ' . $changed . ' 筆發票紀錄（清除買方欄位，尚未開立者不再開立）');
         }
     }
 
@@ -788,7 +815,7 @@ final class Module
                 Store::VOID => AdminText::t('%s（已作廢）', Checkout::e($record['invoiceNo'])),
                 Store::FAILED => AdminText::t('開立失敗'),
                 default => AdminText::t('待開立'),
-            } . ($pending >= 1 ? ' <span class="text-danger">' . AdminText::t('已退款 NT$ %s 尚未折讓', number_format($pending)) . '</span>' : '')
+            } . ($pending >= 1 ? ' <span class="textred">' . AdminText::t('已退款 NT$ %s 尚未折讓', number_format($pending)) . '</span>' : '')
                 . ' <a href="' . $link . '&amp;record=' . $record['id'] . '">' . AdminText::t('管理') . '</a>';
         }
         if ($lines === []) {
@@ -809,7 +836,8 @@ final class Module
         $api = new Api(new CurlHttpClient());
         $notifier = new WhmcsAdminNotifier();
         $choices = new Choices($pdo);
-        $issuer = new Issuer($store, $data, $api, $config, $notifier, $choices);
+        $webhook = Webhook::fromWhmcs(...);
+        $issuer = new Issuer($store, $data, $api, $config, $notifier, $choices, $webhook);
         $followup = new Followup($store, $data, $api, $config, $issuer, self::notifyUrl($config));
 
         return [
@@ -818,8 +846,8 @@ final class Module
             'api' => $api,
             'issuer' => $issuer,
             'followup' => $followup,
-            'tracks' => new Tracks($api, $config, new StateStore($pdo), $notifier),
-            'refunds' => new RefundHandler($store, $data, $issuer, $followup, $config, $notifier),
+            'tracks' => new Tracks($api, $config, new StateStore($pdo), $notifier, $webhook),
+            'refunds' => new RefundHandler($store, $data, $issuer, $followup, $config, $notifier, $webhook),
             'choices' => $choices,
         ];
     }
@@ -827,7 +855,7 @@ final class Module
     /**
      * @param list<string> $warnings
      */
-    private static function page(PDO $pdo, Config $config, string $sessionKey, string $whmcsToken, array $warnings): AdminPage
+    private static function page(PDO $pdo, Config $config, string $sessionKey, string $whmcsToken, array $warnings, bool $readOnly = false): AdminPage
     {
         $services = self::services($pdo, $config);
 
@@ -841,7 +869,8 @@ final class Module
             $warnings,
             $services['followup'],
             $services['tracks'],
-            $services['choices']
+            $services['choices'],
+            $readOnly
         );
     }
 

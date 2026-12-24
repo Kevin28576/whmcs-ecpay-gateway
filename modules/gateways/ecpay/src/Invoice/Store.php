@@ -22,6 +22,16 @@ final class Store
     public const TABLE = 'mod_ecpay_invoices';
     public const ALLOWANCE_TABLE = 'mod_ecpay_invoice_allowances';
 
+    /** 資料表的欄位與索引，供診斷報告檢查資料表結構。具名的索引僅建立於 MySQL 與 MariaDB。 */
+    public const COLUMNS = [
+        'id', 'invoice_id', 'active_key', 'relate_number', 'merchant_id', 'status', 'amount', 'tax_type', 'taxable_amount',
+        'base_cents', 'refund_checked_at', 'refund_checked_amount', 'buyer', 'invoice_no', 'invoice_date', 'random_number',
+        'message', 'attempts', 'next_try_at', 'locked_until', 'created_at', 'updated_at',
+    ];
+    public const INDEXES = ['PRIMARY', 'uq_relate', 'uq_active', 'idx_invoice', 'idx_queue'];
+    public const ALLOWANCE_COLUMNS = ['id', 'record_id', 'allowance_no', 'amount', 'reason', 'status', 'tax_type', 'created_at', 'updated_at'];
+    public const ALLOWANCE_INDEXES = ['PRIMARY', 'uq_allowance', 'idx_record'];
+
     public const QUEUED = 'queued';
     public const ISSUED = 'issued';
     public const FAILED = 'failed';
@@ -240,6 +250,33 @@ final class Store
         );
     }
 
+    /**
+     * 客戶刪除前的處理：該客戶尚未開立的紀錄列為開立失敗，其餘紀錄清除買方欄位。發票號碼與金額不變。
+     *
+     * @return int 變更的筆數
+     */
+    public function forgetClient(int $clientId, string $message, int $now): int
+    {
+        $invoices = 'invoice_id IN (SELECT id FROM tblinvoices WHERE userid = ?)';
+
+        try {
+            $cancelled = $this->run(
+                'UPDATE ' . self::TABLE . '
+                    SET status = ?, active_key = NULL, message = ?, next_try_at = NULL, locked_until = NULL, updated_at = ?
+                  WHERE status = ? AND ' . $invoices,
+                [self::FAILED, self::message($message), $now, self::QUEUED, $clientId]
+            )->rowCount();
+            $cleared = $this->run(
+                'UPDATE ' . self::TABLE . ' SET buyer = ? WHERE buyer <> ? AND ' . $invoices,
+                ['', '', $clientId]
+            )->rowCount();
+        } catch (\Throwable) {
+            return 0;
+        }
+
+        return $cancelled + $cleared;
+    }
+
     public function markVoid(int $id, string $message, int $now): void
     {
         $this->run(
@@ -399,7 +436,8 @@ final class Store
         $rows = $this->run(
             'SELECT tax_type, SUM(amount) AS total FROM ' . self::ALLOWANCE_TABLE . '
               WHERE record_id = ? AND status IN (?, ?)
-              GROUP BY tax_type',
+              GROUP BY tax_type
+              ORDER BY tax_type ASC',
             [$recordId, self::ISSUED, self::PENDING]
         )->fetchAll(PDO::FETCH_ASSOC);
 
@@ -427,7 +465,7 @@ final class Store
             'SELECT record_id, SUM(amount) AS total FROM ' . self::ALLOWANCE_TABLE . '
               WHERE record_id IN (' . implode(', ', array_fill(0, count($recordIds), '?')) . ') AND status IN (?, ?)
               GROUP BY record_id',
-            [...array_values($recordIds), self::ISSUED, self::PENDING]
+            [...$recordIds, self::ISSUED, self::PENDING]
         )->fetchAll(PDO::FETCH_ASSOC);
 
         $totals = [];
@@ -459,7 +497,7 @@ final class Store
         $statement = $this->run(
             'UPDATE ' . self::ALLOWANCE_TABLE . ' SET status = ?, updated_at = ? WHERE id = ? AND status <> ?'
                 . ($from === null ? '' : ' AND status IN (' . implode(', ', array_fill(0, count($from), '?')) . ')'),
-            [$status, $now, $id, $status, ...array_values($from ?? [])]
+            [$status, $now, $id, $status, ...($from ?? [])]
         );
 
         return $statement->rowCount() > 0;

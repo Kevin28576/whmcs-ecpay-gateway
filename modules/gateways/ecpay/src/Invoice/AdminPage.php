@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WhmcsEcpay\Invoice;
 
 use WhmcsEcpay\AdminText;
+use WhmcsEcpay\AdminUi;
 use WhmcsEcpay\ApiException;
 use WhmcsEcpay\Checkout;
 use WhmcsEcpay\Csv;
@@ -38,10 +39,19 @@ final class AdminPage
     /** 匯出的筆數上限。 */
     private const EXPORT_LIMIT = 5000;
 
+    /** 發票紀錄各狀態的標籤種類。 */
+    private const KINDS = [
+        Store::QUEUED => AdminUi::PENDING,
+        Store::FAILED => AdminUi::CLOSED,
+        Store::ISSUED => AdminUi::ACTIVE,
+        Store::VOID => AdminUi::INACTIVE,
+    ];
+
     /**
      * @param string       $sessionKey 管理員登入階段的識別值，空字串時不提供操作
      * @param string       $whmcsToken WHMCS 的表單驗證碼，隨表單一併送出
      * @param list<string> $warnings   顯示於頁面上方的提醒
+     * @param bool         $readOnly   目前的管理員是否僅可檢視；此時 $sessionKey 為空字串
      */
     public function __construct(
         private readonly Store $store,
@@ -54,6 +64,7 @@ final class AdminPage
         private readonly ?Followup $followup = null,
         private readonly ?Tracks $tracks = null,
         private readonly ?Choices $choices = null,
+        private readonly bool $readOnly = false,
     ) {
     }
 
@@ -67,14 +78,16 @@ final class AdminPage
 
         $html = '<div class="ecpay-invoice">';
         foreach ($this->warnings as $warning) {
-            $html .= '<div class="alert alert-warning">' . Checkout::e($warning) . '</div>';
+            $html .= AdminUi::box(AdminUi::INFO, '', Checkout::e($warning));
         }
         if ($notice !== null) {
-            $html .= '<div class="alert alert-' . ($notice['ok'] ? 'success' : 'danger') . '">' . Checkout::e($notice['message'])
-                . (isset($notice['url'])
+            $html .= AdminUi::box(
+                $notice['ok'] ? AdminUi::SUCCESS : AdminUi::ERROR,
+                '',
+                Checkout::e($notice['message']) . (isset($notice['url'])
                     ? ' <a href="' . Checkout::e($notice['url']) . '" target="_blank" rel="noopener noreferrer">' . AdminText::t('開啟列印頁面') . '</a>'
                     : '')
-                . '</div>';
+            );
         }
 
         $clientId = self::number($query['client'] ?? null);
@@ -156,6 +169,10 @@ final class AdminPage
         $action = is_string($post[self::ACTION] ?? null) ? $post[self::ACTION] : '';
         if ($action === '') {
             return null;
+        }
+
+        if ($this->readOnly) {
+            return ['ok' => false, 'message' => \WhmcsEcpay\Operators::denied()];
         }
 
         $token = is_string($post[self::TOKEN] ?? null) ? $post[self::TOKEN] : '';
@@ -281,11 +298,11 @@ final class AdminPage
         if ($name === '') {
             $name = trim(($client['firstname'] ?? '') . ' ' . ($client['lastname'] ?? ''));
         }
-        $html .= '<h3 style="font-size:15px">' . AdminText::t(
+        $html .= '<h2>' . AdminText::t(
             '客戶 %1$s %2$s 的發票開立方式',
             '<a href="clientssummary.php?userid=' . $clientId . '">#' . $clientId . '</a>',
             Checkout::e($name)
-        ) . '</h3>';
+        ) . '</h2>';
 
         if (!$this->config->clientChoice) {
             return $html . '<p>'
@@ -300,15 +317,14 @@ final class AdminPage
             $current = AdminText::t('無法開立：%s', AdminText::shown($e->getMessage()));
         }
 
-        $html .= '<table class="table table-condensed" style="max-width:720px"><tbody>'
-            . '<tr><th style="width:160px">' . AdminText::t('下一張發票的買方') . '</th><td>' . Checkout::e($current) . '</td></tr>'
-            . '<tr><th>' . AdminText::t('依據') . '</th><td>'
-            . ($choice === null ? AdminText::t('客戶資料（Tax ID 與 Custom Client Fields）') : AdminText::t('已指定的開立方式'))
-            . '</td></tr>'
-            . '</tbody></table>';
+        $status = AdminUi::row([[AdminText::t('下一張發票的買方'), Checkout::e($current)]])
+            . AdminUi::row([[
+                AdminText::t('依據'),
+                $choice === null ? AdminText::t('客戶資料（Tax ID 與 Custom Client Fields）') : AdminText::t('已指定的開立方式'),
+            ]]);
 
         if ($this->sessionKey === '') {
-            return $html;
+            return $html . AdminUi::FORM_OPEN . $status . AdminUi::FORM_CLOSE;
         }
 
         $shown = $choice ?? ['kind' => Buyer::MEMBER, 'value' => '', 'title' => ''];
@@ -319,23 +335,31 @@ final class AdminPage
         $action = Checkout::e($moduleLink . '&client=' . $clientId);
         $owner = '<input type="hidden" name="client" value="' . $clientId . '">';
 
-        $html .= '<form method="post" action="' . $action . '" style="margin:10px 0">'
+        $html .= '<form method="post" action="' . $action . '">'
             . $this->hidden('choice_save') . $owner
-            . AdminText::t('開立方式：') . '<select name="kind">' . $options . '</select> '
-            . AdminText::t('內容：') . '<input type="text" name="value" size="20" maxlength="16" value="' . Checkout::e($shown['value']) . '"> '
-            . AdminText::t('發票抬頭：') . '<input type="text" name="title" size="24" maxlength="' . Buyer::NAME_MAX
-            . '" value="' . Checkout::e($shown['title']) . '"> '
-            . '<input type="submit" class="btn btn-primary btn-sm" value="' . AdminText::t('儲存') . '">'
+            . AdminUi::FORM_OPEN
+            . $status
+            . AdminUi::row([[AdminText::t('開立方式'), '<select name="kind" class="form-control select-inline">' . $options . '</select>']])
+            . AdminUi::row([[
+                AdminText::t('內容'),
+                '<input type="text" name="value" class="form-control input-inline input-200" maxlength="16" value="' . Checkout::e($shown['value']) . '"> '
+                . AdminText::t('依開立方式填寫手機條碼、自然人憑證條碼、捐贈碼或統一編號；綠界電子發票載具不需填寫。'),
+            ]])
+            . AdminUi::row([[
+                AdminText::t('發票抬頭'),
+                '<input type="text" name="title" class="form-control input-inline input-300" maxlength="' . Buyer::NAME_MAX
+                . '" value="' . Checkout::e($shown['title']) . '"> '
+                . AdminText::t('僅用於統一編號，未填寫時使用 Company Name。'),
+            ]])
+            . AdminUi::FORM_CLOSE
+            . AdminUi::buttons('<input type="submit" class="btn btn-primary" value="' . AdminText::t('儲存') . '">')
             . '</form>'
-            . '<p class="text-muted small">' . AdminText::sentences(
-                AdminText::t('「內容」依開立方式填寫手機條碼、自然人憑證條碼、捐贈碼或統一編號；綠界電子發票載具不需填寫。'),
-                AdminText::t('發票抬頭僅用於統一編號，未填寫時使用 Company Name。此處僅檢查格式，不向綠界驗證。變更自下一張發票起適用。')
-            ) . '</p>';
+            . '<p>' . AdminText::t('此處僅檢查格式，不向綠界驗證。變更自下一張發票起適用。') . '</p>';
 
         if ($choice !== null) {
             $html .= '<form method="post" action="' . $action . '">'
                 . $this->hidden('choice_clear') . $owner
-                . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('清除，改依客戶資料判斷') . '">'
+                . '<input type="submit" class="btn btn-default" value="' . AdminText::t('清除，改依客戶資料判斷') . '">'
                 . '</form>';
         }
 
@@ -437,53 +461,64 @@ final class AdminPage
         $filter = is_string($query['filter'] ?? null) && isset($filters[$query['filter']]) ? $query['filter'] : '';
         $search = is_string($query['search'] ?? null) ? mb_substr(trim($query['search']), 0, 40, 'UTF-8') : '';
         $page = max(1, self::number($query['page'] ?? null));
-        $bar = AdminText::t('｜');
 
         $tabs = [];
         foreach ($filters as $key => $label) {
-            $text = AdminText::t('%1$s（%2$s）', $label, number_format($this->store->count((string) $key)));
-            $tabs[] = (string) $key === $filter
-                ? '<strong>' . $text . '</strong>'
-                : '<a href="' . Checkout::e($moduleLink . ($key === '' ? '' : '&filter=' . $key)) . '">' . $text . '</a>';
+            $tabs[] = [
+                'id' => (string) $key,
+                'title' => AdminText::t('%1$s（%2$s）', $label, number_format($this->store->count((string) $key))),
+                'href' => $moduleLink . ($key === '' ? '' : '&filter=' . $key),
+            ];
         }
-        $html = '<p>' . implode($bar, $tabs) . '</p>';
+        $head = AdminUi::tabs($tabs, $filter);
 
-        $html .= '<div style="margin:10px 0">';
+        $html = AdminUi::FORM_OPEN;
         if ($this->sessionKey !== '') {
             $prefill = self::number($query['invoice'] ?? null);
-            $html .= '<form method="post" action="' . Checkout::e($moduleLink) . '" style="display:inline-block;margin-right:20px">'
+            $html .= AdminUi::row([[
+                AdminText::t('開立帳單的發票'),
+                '<form method="post" action="' . Checkout::e($moduleLink) . '" style="margin:0">'
                 . $this->hidden('issue')
-                . AdminText::t('開立帳單的發票：') . '<input type="text" name="invoiceid" size="10" inputmode="numeric" placeholder="'
+                . '<input type="text" name="invoiceid" class="form-control input-inline input-150" inputmode="numeric" placeholder="'
                 . AdminText::t('帳單編號') . '" value="' . ($prefill > 0 ? $prefill : '') . '"> '
-                . '<input type="submit" class="btn btn-primary btn-sm" value="' . AdminText::t('開立') . '">'
-                . '</form>';
+                . '<input type="submit" class="btn btn-primary" value="' . AdminText::t('開立') . '">'
+                . '</form>',
+            ]]);
         }
-        $html .= '<form method="get" action="addonmodules.php" style="display:inline-block">'
+        $html .= AdminUi::row([[
+            AdminText::t('搜尋'),
+            '<form method="get" action="addonmodules.php" style="margin:0">'
             . '<input type="hidden" name="module" value="' . Config::MODULE . '">'
             . ($filter === '' ? '' : '<input type="hidden" name="filter" value="' . Checkout::e($filter) . '">')
-            . AdminText::t('搜尋：') . '<input type="text" name="search" size="16" placeholder="' . AdminText::t('帳單編號或發票號碼')
+            . '<input type="text" name="search" class="form-control input-inline input-250" placeholder="' . AdminText::t('帳單編號或發票號碼')
             . '" value="' . Checkout::e($search) . '"> '
-            . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('搜尋') . '">'
-            . '</form> <a class="btn btn-default btn-sm" href="'
+            . '<input type="submit" class="btn btn-default" value="' . AdminText::t('搜尋') . '">'
+            . ' <a class="btn btn-default" href="'
             . Checkout::e($moduleLink . '&' . self::EXPORT . '=csv'
                 . ($filter === '' ? '' : '&filter=' . $filter) . ($search === '' ? '' : '&search=' . rawurlencode($search)))
-            . '">' . AdminText::t('匯出 CSV') . '</a>';
+            . '">' . AdminText::t('匯出 CSV') . '</a></form>',
+        ]]);
         if ($this->choices !== null && $this->config->clientChoice) {
-            $html .= ' <form method="get" action="addonmodules.php" style="display:inline-block;margin-left:20px">'
+            $html .= AdminUi::row([[
+                AdminText::t('客戶的開立方式'),
+                '<form method="get" action="addonmodules.php" style="margin:0">'
                 . '<input type="hidden" name="module" value="' . Config::MODULE . '">'
-                . AdminText::t('客戶的開立方式：') . '<input type="text" name="client" size="8" inputmode="numeric" placeholder="'
+                . '<input type="text" name="client" class="form-control input-inline input-150" inputmode="numeric" placeholder="'
                 . AdminText::t('客戶編號') . '"> '
-                . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('查看') . '">'
-                . '</form>';
+                . '<input type="submit" class="btn btn-default" value="' . AdminText::t('查看') . '">'
+                . '</form>',
+            ]]);
         }
-        $html .= '</div>';
-
-        $html .= $this->trackLine($moduleLink);
+        $tracks = $this->trackLine($moduleLink);
+        if ($tracks !== '') {
+            $html .= AdminUi::row([[AdminText::t('字軌存量'), $tracks]]);
+        }
+        $html .= AdminUi::FORM_CLOSE;
 
         $total = $this->store->count($filter, $search);
         $records = $this->store->page($filter, $search, self::PAGE_SIZE, ($page - 1) * self::PAGE_SIZE);
         if ($records === []) {
-            return $html . '<p>' . AdminText::t('沒有符合條件的紀錄。') . '</p>';
+            return $head . AdminUi::pane($html . '<p>' . AdminText::t('沒有符合條件的紀錄。') . '</p>');
         }
 
         $invoiceIds = array_values(array_unique(array_column($records, 'invoiceId')));
@@ -499,16 +534,16 @@ final class AdminPage
                 . ($this->whmcsToken === '' ? '' : '<input type="hidden" name="token" value="' . Checkout::e($this->whmcsToken) . '">');
         }
 
-        $html .= '<table class="table table-condensed table-striped" style="width:100%"><thead><tr>'
+        $html .= AdminUi::TABLE_OPEN . '<tr>'
             . ($batch
-                ? '<th style="width:28px"><input type="checkbox" title="' . AdminText::t('全選') . '" aria-label="' . AdminText::t('全選')
+                ? '<th width="20"><input type="checkbox" title="' . AdminText::t('全選') . '" aria-label="' . AdminText::t('全選')
                     . '" onclick="var b=this.form.querySelectorAll(\'input[data-ecpay-pick]\');'
                     . 'for(var i=0;i<b.length;i++){b[i].checked=this.checked;}"></th>'
                 : '')
             . '<th>' . AdminText::t('帳單') . '</th><th>' . AdminText::t('發票號碼') . '</th><th>' . AdminText::t('開立時間')
-            . '</th><th style="text-align:right">' . AdminText::t('金額') . '</th>'
+            . '</th><th>' . AdminText::t('金額') . '</th>'
             . '<th>' . AdminText::t('買方') . '</th><th>' . AdminText::t('狀態') . '</th><th>' . AdminText::t('說明')
-            . '</th><th></th></tr></thead><tbody>';
+            . '</th><th></th></tr>';
         $labels = self::statuses();
         foreach ($records as $record) {
             $invoiceStatus = $statuses[$record['invoiceId']] ?? '';
@@ -538,36 +573,41 @@ final class AdminPage
                 . '<td><a href="invoices.php?action=edit&amp;id=' . $record['invoiceId'] . '">#' . $record['invoiceId'] . '</a></td>'
                 . '<td>' . Checkout::e($record['invoiceNo']) . '</td>'
                 . '<td>' . Checkout::e($record['invoiceDate']) . '</td>'
-                . '<td style="text-align:right">' . ($record['amount'] > 0 ? 'NT$ ' . number_format($record['amount']) : '') . '</td>'
-                . '<td>' . Checkout::e(Buyer::shown($record['buyer'])) . '</td>'
-                . '<td>' . Checkout::e($labels[$record['status']] ?? $record['status']) . '</td>'
-                . '<td>' . Checkout::e($note) . '</td>'
+                . '<td>' . ($record['amount'] > 0 ? 'NT$ ' . number_format($record['amount']) : '') . '</td>'
+                . '<td' . AdminUi::LEFT . '>' . Checkout::e(Buyer::shown($record['buyer'])) . '</td>'
+                . '<td>' . AdminUi::label($labels[$record['status']] ?? $record['status'], self::KINDS[$record['status']] ?? AdminUi::INACTIVE) . '</td>'
+                . '<td' . AdminUi::LEFT . '>' . Checkout::e($note) . '</td>'
                 . '<td><a href="' . Checkout::e($moduleLink . '&record=' . $record['id']) . '">' . AdminText::t('管理') . '</a></td>'
                 . '</tr>';
         }
-        $html .= '</tbody></table>';
+        $html .= AdminUi::TABLE_CLOSE;
         if ($batch) {
             $options = '';
             foreach (self::batchActions() as $value => $label) {
                 $options .= '<option value="' . $value . '">' . $label . '</option>';
             }
-            $html .= '<div style="margin:0 0 10px">' . AdminText::t('勾選的紀錄：') . '<select name="' . self::ACTION . '">' . $options . '</select> '
-                . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('執行') . '">'
-                . ' <span class="text-muted small">' . AdminText::t('每次最多 %d 筆。', self::BATCH_LIMIT) . '</span></div></form>';
+            $html .= '<div style="margin:10px 0">' . AdminText::t('勾選的紀錄：')
+                . '<select name="' . self::ACTION . '" class="form-control select-inline">' . $options . '</select> '
+                . '<input type="submit" class="btn btn-default" value="' . AdminText::t('執行') . '"> '
+                . AdminText::t('每次最多 %d 筆。', self::BATCH_LIMIT) . '</div></form>';
         }
 
         $pages = (int) ceil($total / self::PAGE_SIZE);
         if ($pages > 1) {
-            $html .= '<p>' . AdminText::t('第 %1$d / %2$d 頁', $page, $pages)
-                . ($page > 1 ? $bar . '<a href="' . Checkout::e($base . '&page=' . ($page - 1)) . '">' . AdminText::t('上一頁') . '</a>' : '')
-                . ($page < $pages ? $bar . '<a href="' . Checkout::e($base . '&page=' . ($page + 1)) . '">' . AdminText::t('下一頁') . '</a>' : '')
-                . '</p>';
+            $step = static fn (string $class, bool $usable, int $target, string $text): string => '<li class="' . $class . ($usable ? '' : ' disabled') . '">'
+                . ($usable ? '<a href="' . Checkout::e($base . '&page=' . $target) . '">' . $text . '</a>' : '<span>' . $text . '</span>')
+                . '</li>';
+            $html .= '<ul class="pager">'
+                . $step('previous', $page > 1, $page - 1, '&laquo; ' . AdminText::t('上一頁'))
+                . '<li>' . AdminText::t('第 %1$d / %2$d 頁', $page, $pages) . '</li>'
+                . $step('next', $page < $pages, $page + 1, AdminText::t('下一頁') . ' &raquo;')
+                . '</ul>';
         }
 
-        return $html . '<p class="text-muted small">' . AdminText::sentences(
+        return $head . AdminUi::pane($html . '<p>' . AdminText::sentences(
             AdminText::t('開立時間為臺灣時間。待開立的發票由 WHMCS 排程開立。'),
             AdminText::t('「待處理」為已開立，但帳單已退款且尚未折讓，或帳單已不是 Paid 狀態的發票。')
-        ) . '</p>';
+        ) . '</p>');
     }
 
     private function trackLine(string $moduleLink): string
@@ -582,15 +622,15 @@ final class AdminPage
             : AdminText::t('%1$s（%2$s 查詢）', Tracks::describe($latest), self::time($latest['checkedAt']));
         $low = $latest !== null && $this->config->trackThreshold > 0 && $latest['active'] < $this->config->trackThreshold;
 
-        $html = '<div style="margin:10px 0"' . ($low ? ' class="text-danger"' : '') . '>' . Checkout::e($text) . ' ';
+        $html = '<span' . ($low ? ' class="textred"' : '') . '>' . Checkout::e($text) . '</span> ';
         if ($this->sessionKey !== '') {
-            $html .= '<form method="post" action="' . Checkout::e($moduleLink) . '" style="display:inline-block">'
+            $html .= '<form method="post" action="' . Checkout::e($moduleLink) . '" style="display:inline-block;margin:0">'
                 . $this->hidden('tracks')
-                . '<input type="submit" class="btn btn-default btn-xs" value="' . AdminText::t('查詢字軌') . '">'
+                . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('查詢字軌') . '">'
                 . '</form>';
         }
 
-        return $html . '</div>';
+        return $html;
     }
 
     /**
@@ -615,7 +655,7 @@ final class AdminPage
                 '<a href="invoices.php?action=edit&amp;id=' . $record['invoiceId'] . '">#' . $record['invoiceId'] . '</a>',
                 Checkout::e($invoiceStatus)
             )],
-            [AdminText::t('狀態'), Checkout::e(self::statuses()[$record['status']] ?? $record['status'])],
+            [AdminText::t('狀態'), AdminUi::label(self::statuses()[$record['status']] ?? $record['status'], self::KINDS[$record['status']] ?? AdminUi::INACTIVE)],
             [AdminText::t('發票號碼'), Checkout::e($record['invoiceNo'])],
             [AdminText::t('隨機碼'), Checkout::e($record['randomNumber'])],
             [AdminText::t('開立時間'), Checkout::e($record['invoiceDate'])],
@@ -630,26 +670,24 @@ final class AdminPage
 
         $html = '<p><a href="' . Checkout::e($moduleLink) . '">&laquo; ' . AdminText::t('返回列表') . '</a></p>';
         if ($suggest > 0) {
-            $html .= '<div class="alert alert-warning">' . AdminText::t(
+            $html .= AdminUi::box(AdminUi::INFO, '', AdminText::t(
                 '此帳單已退款 NT$ %1$s，已折讓 NT$ %2$s，尚有 NT$ %3$s 未處理。請開立折讓；全額退款且發票尚未跨期時，亦可作廢發票。',
                 number_format($refunded),
                 number_format($covered),
                 number_format($suggest)
-            ) . '</div>';
+            ));
         }
-        $html .= '<table class="table table-condensed" style="max-width:720px"><tbody>';
-        foreach ($rows as [$label, $value]) {
-            if ($value !== '') {
-                $html .= '<tr><th style="width:140px">' . $label . '</th><td>' . $value . '</td></tr>';
-            }
+        $html .= AdminUi::FORM_OPEN;
+        foreach (array_chunk(array_values(array_filter($rows, static fn (array $row): bool => $row[1] !== '')), 2) as $pair) {
+            $html .= AdminUi::row($pair);
         }
-        $html .= '</tbody></table>';
+        $html .= AdminUi::FORM_CLOSE;
 
         if ($allowances !== []) {
-            $html .= '<h3 style="font-size:15px">' . AdminText::t('折讓') . '</h3>'
-                . '<table class="table table-condensed table-striped" style="max-width:900px"><thead><tr>'
-                . '<th>' . AdminText::t('折讓單號') . '</th><th style="text-align:right">' . AdminText::t('金額') . '</th><th>'
-                . AdminText::t('原因') . '</th><th>' . AdminText::t('狀態') . '</th><th></th></tr></thead><tbody>';
+            $html .= '<h2>' . AdminText::t('折讓') . '</h2>'
+                . AdminUi::TABLE_OPEN . '<tr>'
+                . '<th>' . AdminText::t('折讓單號') . '</th><th>' . AdminText::t('金額') . '</th><th>'
+                . AdminText::t('原因') . '</th><th>' . AdminText::t('狀態') . '</th><th></th></tr>';
             $states = self::allowanceStatuses();
             foreach ($allowances as $allowance) {
                 $form = '';
@@ -674,10 +712,10 @@ final class AdminPage
                     );
                 }
                 if ($usable && $this->followup !== null && in_array($allowance['status'], [Store::ISSUED, Store::PENDING], true)) {
-                    $form .= ' <form method="post" action="' . $action . '" style="display:inline-block">'
+                    $form .= ' <form method="post" action="' . $action . '" style="display:inline-block;margin:0">'
                         . $this->hidden('notify', $record['id'])
                         . '<input type="hidden" name="allowance" value="' . $allowance['id'] . '">'
-                        . '<input type="submit" class="btn btn-default btn-xs" value="'
+                        . '<input type="submit" class="btn btn-default btn-sm" value="'
                         . ($allowance['status'] === Store::PENDING ? AdminText::t('重寄同意通知') : AdminText::t('寄送通知')) . '">'
                         . '</form>';
                 }
@@ -688,51 +726,58 @@ final class AdminPage
                 }
 
                 $html .= '<tr><td>' . Checkout::e($allowance['allowanceNo']) . '</td>'
-                    . '<td style="text-align:right">NT$ ' . number_format($allowance['amount'])
+                    . '<td>NT$ ' . number_format($allowance['amount'])
                     . ($parts !== [] && $allowance['taxType'] !== '' ? AdminText::t('（%s）', Checkout::e(Draft::label($allowance['taxType']))) : '')
                     . '</td>'
-                    . '<td>' . Checkout::e(AdminText::phrase($allowance['reason'], [RefundHandler::REASON, AllowanceNotice::REASON])) . '</td>'
+                    . '<td' . AdminUi::LEFT . '>' . Checkout::e(AdminText::phrase($allowance['reason'], [RefundHandler::REASON, AllowanceNotice::REASON])) . '</td>'
                     . '<td>' . Checkout::e($status) . '</td>'
                     . '<td>' . $form . '</td></tr>';
             }
-            $html .= '</tbody></table>';
+            $html .= AdminUi::TABLE_CLOSE;
         }
 
         if ($this->sessionKey === '') {
-            return $html . '<p class="text-muted">' . AdminText::t('取不到管理員的登入階段，無法提供操作。') . '</p>';
+            return $html . ($this->readOnly ? '' : '<p>' . AdminText::t('取不到管理員的登入階段，無法提供操作。') . '</p>');
         }
 
-        $html .= '<h3 style="font-size:15px">' . AdminText::t('操作') . '</h3>';
+        $form = fn (string $name, string $body): string => '<form method="post" action="' . $action . '" style="margin:0">'
+            . $this->hidden($name, $record['id']) . $body . '</form>';
+        $text = static fn (string $name, int $width, int $max, string $placeholder, string $value = ''): string
+            => '<input type="text" name="' . $name . '" class="form-control input-inline input-' . $width . '" maxlength="' . $max
+            . '" placeholder="' . $placeholder . '"' . ($value === '' ? '' : ' value="' . Checkout::e($value) . '"') . '> ';
+        $submit = static fn (string $label, string $class = 'btn-default'): string
+            => '<input type="submit" class="btn ' . $class . '" value="' . $label . '"> ';
 
-        $html .= '<form method="post" action="' . $action . '" style="margin-bottom:10px">'
-            . $this->hidden('sync', $record['id'])
-            . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('向綠界查詢') . '"> '
-            . '<span class="text-muted small">' . AdminText::t('以自訂編號查詢發票，並更新作廢狀態與折讓紀錄。') . '</span>'
-            . '</form>';
+        $html .= '<h2>' . AdminText::t('操作') . '</h2>' . AdminUi::FORM_OPEN;
+
+        $html .= AdminUi::row([[
+            AdminText::t('查詢'),
+            $form('sync', $submit(AdminText::t('向綠界查詢')) . AdminText::t('以自訂編號查詢發票，並更新作廢狀態與折讓紀錄。')),
+        ]]);
 
         if ($record['status'] === Store::QUEUED || $record['status'] === Store::FAILED) {
-            $html .= '<form method="post" action="' . $action . '" style="margin-bottom:10px">'
-                . $this->hidden('retry', $record['id'])
-                . '<input type="submit" class="btn btn-primary btn-sm" value="'
-                . ($record['status'] === Store::FAILED ? AdminText::t('重新開立') : AdminText::t('立即開立')) . '">'
-                . '</form>';
+            $html .= AdminUi::row([[
+                AdminText::t('開立'),
+                $form('retry', $submit($record['status'] === Store::FAILED ? AdminText::t('重新開立') : AdminText::t('立即開立'), 'btn-primary')),
+            ]]);
         }
 
         if ($record['status'] === Store::ISSUED && $own) {
-            $html .= '<form method="post" action="' . $action . '" style="margin-bottom:10px">'
-                . $this->hidden('void', $record['id'])
-                . AdminText::t('作廢發票：') . '<input type="text" name="reason" size="24" maxlength="20" placeholder="'
-                . AdminText::t('作廢原因（20 字以內）') . '"> '
-                . '<input type="submit" class="btn btn-danger btn-sm" value="' . AdminText::t('作廢發票') . '">'
-                . '</form>';
+            $html .= AdminUi::row([[
+                AdminText::t('作廢'),
+                $form(
+                    'void',
+                    $text('reason', 250, 20, AdminText::t('作廢原因（20 字以內）')) . $submit(AdminText::t('作廢發票'), 'btn-danger')
+                    . AdminText::t('已折讓的發票須先作廢折讓才能作廢。跨期的發票無法作廢時請改開折讓。')
+                ),
+            ]]);
 
             if ($remaining > 0) {
                 $fields = '<input type="hidden" name="remaining" value="' . $remaining . '">'
-                    . '<input type="text" name="amount" size="8" inputmode="numeric" placeholder="' . AdminText::t('金額') . '" value="'
-                    . ($suggest > 0 ? $suggest : '') . '"> '
-                    . '<input type="text" name="reason" size="24" maxlength="50" placeholder="' . AdminText::t('折讓原因') . '"> '
-                    . '<input type="text" name="item" size="20" maxlength="100" placeholder="' . AdminText::t('品名') . '" value="'
-                    . Checkout::e($this->config->itemName) . '"> ';
+                    . '<input type="text" name="amount" class="form-control input-inline input-100" inputmode="numeric" placeholder="'
+                    . AdminText::t('金額') . '" value="' . ($suggest > 0 ? $suggest : '') . '"> '
+                    . $text('reason', 200, 50, AdminText::t('折讓原因'))
+                    . $text('item', 200, 100, AdminText::t('品名'), $this->config->itemName);
                 $balance = AdminText::t('可折讓餘額 NT$ %s', number_format($remaining));
                 if ($parts !== []) {
                     $options = '';
@@ -741,42 +786,35 @@ final class AdminPage
                         $options .= '<option value="' . $code . '">' . Checkout::e($part['label']) . '</option>';
                         $balances[] = $part['label'] . ' NT$ ' . number_format(max(0, $part['remaining']));
                     }
-                    $fields .= '<select name="tax" title="' . AdminText::t('折讓的課稅別') . '">' . $options . '</select> ';
+                    $fields .= '<select name="tax" class="form-control select-inline" title="' . AdminText::t('折讓的課稅別') . '">' . $options . '</select> ';
                     $balance .= AdminText::t('（%s）', Checkout::e(implode(AdminText::t('、'), $balances)));
                 }
 
-                $html .= '<form method="post" action="' . $action . '" style="margin-bottom:10px">'
-                    . $this->hidden('allowance', $record['id'])
-                    . AdminText::t('紙本折讓：') . $fields
-                    . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('開立折讓') . '"> '
-                    . '<span class="text-muted small">' . $balance . '</span>'
-                    . '</form>';
+                $html .= AdminUi::row([[
+                    AdminText::t('紙本折讓'),
+                    $form('allowance', $fields . $submit(AdminText::t('開立折讓')) . $balance)
+                    . '<div style="margin-top:4px">' . AdminText::t('紙本折讓開立後須將折讓單交買方簽回留存。') . '</div>',
+                ]]);
 
                 if ($this->followup !== null && $this->followup->onlineAllowanceAvailable()) {
-                    $html .= '<form method="post" action="' . $action . '" style="margin-bottom:10px">'
-                        . $this->hidden('online_allowance', $record['id'])
-                        . AdminText::t('線上折讓：') . $fields
-                        . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('送出線上折讓') . '">'
-                        . '</form>';
+                    $html .= AdminUi::row([[
+                        AdminText::t('線上折讓'),
+                        $form('online_allowance', $fields . $submit(AdminText::t('送出線上折讓')))
+                        . '<div style="margin-top:4px">'
+                        . AdminText::t('線上折讓由綠界寄送通知信至客戶的電子信箱，買方於 72 小時內同意後才成立，同意前可取消。') . '</div>',
+                    ]]);
                 }
             }
 
-            $html .= '<p class="text-muted small">' . AdminText::sentences(
-                AdminText::t('已折讓的發票須先作廢折讓才能作廢。跨期的發票無法作廢時請改開折讓。'),
-                AdminText::t('紙本折讓開立後須將折讓單交買方簽回留存。線上折讓由綠界寄送通知信至客戶的電子信箱，買方於 72 小時內同意後才成立，同意前可取消。')
-            ) . '</p>';
-
             if ($this->followup !== null) {
-                $html .= '<form method="post" action="' . $action . '" style="margin-bottom:10px">'
-                    . $this->hidden('reissue', $record['id'])
-                    . AdminText::t('註銷重開：') . '<input type="text" name="reason" size="24" maxlength="20" placeholder="'
-                    . AdminText::t('註銷原因（20 字以內）') . '"> '
-                    . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('註銷重開') . '"> '
-                    . '<span class="text-muted small">' . AdminText::sentences(
+                $html .= AdminUi::row([[
+                    AdminText::t('註銷重開'),
+                    $form('reissue', $text('reason', 250, 20, AdminText::t('註銷原因（20 字以內）')) . $submit(AdminText::t('註銷重開')))
+                    . '<div style="margin-top:4px">' . AdminText::sentences(
                         AdminText::t('以客戶目前的資料與帳單內容重新開立，發票號碼與開立時間不變。用於買方資料有誤時。'),
                         AdminText::t('註銷重開後，須待綠界更新上傳狀態才能作廢。')
-                    ) . '</span>'
-                    . '</form>';
+                    ) . '</div>',
+                ]]);
             }
         }
 
@@ -786,23 +824,29 @@ final class AdminPage
                 foreach (Followup::printStyles() as $style => $label) {
                     $options .= '<option value="' . $style . '">' . Checkout::e($label) . '</option>';
                 }
-                $html .= '<form method="post" action="' . $action . '" style="margin-bottom:10px">'
-                    . $this->hidden('print', $record['id'])
-                    . AdminText::t('列印發票：') . '<select name="style">' . $options . '</select> '
-                    . '<input type="submit" class="btn btn-default btn-sm" value="' . AdminText::t('取得列印網址') . '"> '
-                    . '<span class="text-muted small">' . AdminText::t('網址由綠界產生，1 小時內有效。') . '</span>'
-                    . '</form>';
+                $html .= AdminUi::row([[
+                    AdminText::t('列印發票'),
+                    $form(
+                        'print',
+                        '<select name="style" class="form-control select-inline">' . $options . '</select> '
+                        . $submit(AdminText::t('取得列印網址')) . AdminText::t('網址由綠界產生，1 小時內有效。')
+                    ),
+                ]]);
             }
 
-            $html .= '<form method="post" action="' . $action . '" style="margin-bottom:10px">'
-                . $this->hidden('notify', $record['id'])
-                . '<input type="submit" class="btn btn-default btn-sm" value="'
-                . ($record['status'] === Store::ISSUED ? AdminText::t('重寄發票開立通知') : AdminText::t('重寄發票作廢通知')) . '"> '
-                . '<span class="text-muted small">' . AdminText::t('由綠界寄至客戶目前的電子信箱。綠界測試環境不寄送通知。') . '</span>'
-                . '</form>';
+            $html .= AdminUi::row([[
+                AdminText::t('通知信'),
+                $form(
+                    'notify',
+                    $submit($record['status'] === Store::ISSUED ? AdminText::t('重寄發票開立通知') : AdminText::t('重寄發票作廢通知'))
+                    . AdminText::t('由綠界寄至客戶目前的電子信箱。綠界測試環境不寄送通知。')
+                ),
+            ]]);
         }
+        $html .= AdminUi::FORM_CLOSE;
+
         if ($record['status'] === Store::ISSUED && !$own) {
-            $html .= '<p class="text-muted">'
+            $html .= '<p>'
                 . AdminText::t('此發票由特店編號 %s 開立，與目前的設定不同，無法於此作廢或折讓。', Checkout::e($record['merchantId']))
                 . '</p>';
         }
@@ -815,7 +859,7 @@ final class AdminPage
      *
      * @param array<string, mixed> $record
      *
-     * @return array<string, array{label: string, remaining: int}>
+     * @return array<int, array{label: string, remaining: int}> 以課稅別為鍵
      */
     private function taxParts(array $record): array
     {
@@ -855,11 +899,11 @@ final class AdminPage
 
     private function allowanceForm(string $action, string $name, int $recordId, int $allowanceId, string $placeholder, string $button): string
     {
-        return '<form method="post" action="' . $action . '" style="display:inline-block">'
+        return '<form method="post" action="' . $action . '" style="display:inline-block;margin:0">'
             . $this->hidden($name, $recordId)
             . '<input type="hidden" name="allowance" value="' . $allowanceId . '">'
-            . '<input type="text" name="reason" size="14" maxlength="20" placeholder="' . $placeholder . '"> '
-            . '<input type="submit" class="btn btn-default btn-xs" value="' . $button . '">'
+            . '<input type="text" name="reason" class="form-control input-inline input-150" maxlength="20" placeholder="' . $placeholder . '"> '
+            . '<input type="submit" class="btn btn-default btn-sm" value="' . $button . '">'
             . '</form>';
     }
 
@@ -892,7 +936,7 @@ final class AdminPage
 
         return $clientId < 1
             ? ''
-            : ' <a href="' . Checkout::e($moduleLink . '&client=' . $clientId) . '">' . AdminText::t('客戶的開立方式') . '</a>';
+            : ' - <a href="' . Checkout::e($moduleLink . '&client=' . $clientId) . '">' . AdminText::t('客戶的開立方式') . '</a>';
     }
 
     /** @return array<string, string> 批次操作 */

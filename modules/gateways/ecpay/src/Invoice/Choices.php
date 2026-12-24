@@ -19,6 +19,10 @@ final class Choices
 {
     public const TABLE = 'mod_ecpay_invoice_choices';
 
+    /** 資料表的欄位與索引，供診斷報告檢查資料表結構。 */
+    public const COLUMNS = ['client_id', 'kind', 'value', 'title', 'checks', 'checks_since', 'updated_at'];
+    public const INDEXES = ['PRIMARY'];
+
     public const KINDS = [Buyer::MEMBER, Buyer::MOBILE, Buyer::CITIZEN, Buyer::DONATION, Buyer::COMPANY];
 
     /** 每位客戶於期間內可向綠界驗證的次數。 */
