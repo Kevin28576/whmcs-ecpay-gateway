@@ -10,7 +10,7 @@ This is a community module and not an official ECPay product. It is written agai
 
 ## Payment methods
 
-Each payment method is a separate WHMCS gateway module and can be activated independently.
+Each payment method is a separate WHMCS gateway module and can be activated independently. In this document, "crediting" an invoice means recording the payment on the WHMCS invoice; it is unrelated to the WHMCS Credit balance.
 
 | Module | Payment method | Crediting time | Notes |
 |---|---|---|---|
@@ -35,14 +35,25 @@ Optional features:
 - [Transaction information in the admin area](#transaction-information-in-the-admin-area): the order status, amount, fee and extra payment information reported by ECPay are shown in the Transactions List of the WHMCS admin area.
 - [Payment details e-mail](#payment-details-e-mail): after the client obtains an ATM account, a convenience store code or a convenience store barcode, an e-mail with the payment details and deadline is sent.
 - [Payment deadline reminder](#payment-deadline-reminder): for invoices with issued payment details that remain unpaid, one reminder e-mail is sent before the payment deadline.
+- [Expiry notice](#expiry-notice): when issued payment details remain unpaid after the payment deadline, one e-mail is sent asking the client to obtain new payment details.
 - [Convenience store code to barcode](#convenience-store-code-to-barcode): the invoice page can convert a convenience store code into a three-segment barcode that can be scanned at the counter.
-- [Transaction records on the admin invoice page](#transaction-records-on-the-admin-invoice-page): the invoice page of the WHMCS admin area shows the ECPay transactions, payment details and status of the invoice, with an immediate query of a single order at ECPay and resending of payment details.
+- [Transaction records on the admin invoice page](#transaction-records-on-the-admin-invoice-page): the invoice page of the WHMCS admin area shows the ECPay transactions, payment details and status of the invoice; a single order can be queried at ECPay on demand and the payment details can be resent.
 - [Administrator alerts](#administrator-alerts): when ECPay has received a payment that is not credited, crediting fails, a refund result is unknown or an e-mail is not sent, an e-mail is sent to administrators. Each type of alert e-mail has its own setting; see [List of e-mails](#list-of-e-mails).
+- [Payment notification](#payment-notification): after a payment is credited, the invoice ID, payment method and amount are posted to the configured webhook targets.
+- [Webhook notifications](#webhook-notifications): administrator alerts and the daily digest can also be sent to Discord, Slack, Telegram or a [custom webhook URL](#custom-webhook) without using e-mail.
+- [Cron stall detection](#cron-stall-detection): the overview page and the Dashboard show when the WHMCS cron last ran and display a notice when it has not run for some time; a heartbeat URL can be set so that an external monitoring service raises the alert.
+- [Diagnostic report](#diagnostic-report): generates a text report without keys, URLs or client data, to be attached when reporting a problem.
+- [Settings list](#settings-list): lists the settings of each module for comparison between two sites, such as a test site and a production site, without Merchant IDs or keys.
+- [Outbound connection check](#outbound-connection-check): sends one request from the server to each ECPay host the module connects to, confirming that DNS, the firewall and TLS certificate verification all pass.
+- [Setup wizard](#setup-wizard): checks each step from installation to go-live in order and lists the items that remain, with the action to take.
+- [Notification URL test](#notification-url-test): sends a test request from the server to the notification endpoint of each payment method, to confirm that the endpoints respond before any real transaction exists.
+- [Transaction search](#transaction-search): looks up transactions on the overview page by MerchantTradeNo, TradeNo or invoice ID.
 - [Daily reconciliation](#daily-reconciliation): the ECPay reconciliation file is downloaded each day and compared with the payments recorded in WHMCS, and the discrepancies are listed.
+- [Credit card funding reconciliation](#credit-card-funding-reconciliation): the ECPay credit card funding reconciliation file is downloaded each day, the funded amounts and fees are totalled, and the rows are compared with the transaction records.
 - [Transaction record retention](#transaction-record-retention): transaction records older than the specified number of months are deleted automatically by the WHMCS cron.
 - Environment check and [key verification](#key-verification): the settings page lists the status of the PHP version, required extensions, notification endpoint files, hook file and database tables, and confirms the entered Merchant ID and keys with ECPay.
 - [Client-facing languages](#client-facing-languages): the invoice page and e-mails are available in Traditional Chinese, Simplified Chinese, Japanese and English.
-- [Admin overview page](#admin-overview-page) (addon module): consolidates the transaction statistics, configuration status, daily reconciliation progress and recent alert records of each payment method in the admin area.
+- [Admin overview page](#admin-overview-page) (addon module): consolidates the transaction statistics, configuration status, daily reconciliation progress and recent issues of each payment method in the admin area.
 - [E-invoices](#e-invoices) (addon module): issues B2C e-invoices through ECPay after an invoice is paid, with lookup, voiding and allowances in the admin area.
 
 ECPay AIO does not provide Google Pay or Samsung Pay.
@@ -57,6 +68,7 @@ ECPay AIO does not provide Google Pay or Samsung Pay.
 - Scheduled query, refunds from the admin area and transaction information in the admin area additionally require the `curl` extension and HTTPS access from the server to `payment.ecpay.com.tw`
 - Convenience store code to barcode additionally requires the `curl` and `openssl` extensions and HTTPS access from the server to `ecpayment.ecpay.com.tw`
 - Daily reconciliation additionally requires the `curl` extension, HTTPS access from the server to `vendor.ecpay.com.tw`, and the public IP of the server added under "系統介接設定" (system integration settings) in the ECPay merchant portal
+- Credit card funding reconciliation also requires the public IP of the server to be added under "系統介接設定". Webhook notifications, Telegram notifications, the custom webhook, the cron heartbeat URL and the new version notice require HTTPS access from the server to `discord.com`, `hooks.slack.com`, `api.telegram.org`, the host of the custom webhook URL, the host of the heartbeat URL or `api.github.com`.
 - Transaction information in the admin area requires WHMCS 8.2 or later
 - E-invoices additionally require the `curl` and `openssl` extensions, HTTPS access from the server to `einvoice.ecpay.com.tw`, an application to ECPay for the e-invoice service, and a completed number range setup
 
@@ -65,12 +77,13 @@ When the PHP version is below 8.1, the module does not load the rest of its code
 ## Installation
 
 1. Upload the `modules` directory to the WHMCS root directory and merge it with the existing `modules`. `modules/gateways` contains the gateway modules, and `modules/addons` contains the admin overview page and e-invoices; both addon modules use the code in `modules/gateways/ecpay/` and cannot be uploaded on their own.
-2. When scheduled query, payment deadline reminders, daily reconciliation, transaction record retention or the transaction records on the admin invoice page are used, upload the `includes` directory as well and merge it with the existing `includes`. It contains a single file, `includes/hooks/ecpay.php`.
+2. When scheduled query, payment deadline reminders, expiry notices, daily reconciliation, credit card funding reconciliation, transaction record retention, cron stall detection or the transaction records on the admin invoice page are used, or the payment details in the transaction records are to be cleared when a client is deleted, upload the `includes` directory as well and merge it with the existing `includes`. It contains a single file, `includes/hooks/ecpay.php`.
 3. In the WHMCS admin area, activate the required "綠界 ECPay - …" gateways (the default display names of the modules; 綠界 is the Chinese name of ECPay) under "System Settings → Payment Gateways".
 4. Enter the Merchant ID, HashKey and HashIV for each payment method.
 5. Check "Environment check" at the bottom of the settings page. When "Items need attention" is shown, the description lists the missing extensions or files.
 6. Enable "Test mode" on a test site and complete the flow tests before using the module on a production site.
 7. To use the admin overview page or e-invoices, activate the corresponding module under "System Settings → Addon Modules" and select the administrator roles allowed to use it under "Access Control" in "Configure". For the e-invoice settings, see [E-invoices](#e-invoices).
+8. Once the admin overview page is active, the [setup wizard](#setup-wizard) can be used to confirm the result of each step above in order.
 
 To upgrade, overwrite the files (including `includes/hooks/ecpay.php`). The tables `mod_ecpay_trades` and `mod_ecpay_state` are created automatically on first use, and new columns are added automatically when upgrading from an earlier version.
 
@@ -86,14 +99,14 @@ The following payment methods require a separate application to ECPay. When a me
 
 | Payment method | Description | ECPay documentation |
 |---|---|---|
-| Credit card installments | Available periods depend on the contract; ECPay processes a period that is not enabled as a one-time payment. UnionPay does not support installments. | [2870](https://developers.ecpay.com.tw/2870/) |
+| Credit card installments | Available periods depend on the contract; when a period is not enabled, ECPay charges the order as a one-time payment. UnionPay does not support installments. | [2870](https://developers.ecpay.com.tw/2870/) |
 | UnionPay | Requires an application to ECPay. Installments, bonus point redemption and stored cards are not supported. | [2866](https://developers.ecpay.com.tw/2866/) |
 | Credit card bonus point redemption | Confirm the applicable scope with ECPay. Transactions that use redemption can only be refunded in full. | [2866](https://developers.ecpay.com.tw/2866/), [2885](https://developers.ecpay.com.tw/2885/) |
 | Stored card | ECPay identifies the cardholder by the Merchant ID and the member ID. Visa, Mastercard and JCB only. Confirm the applicable scope with ECPay. | [2866](https://developers.ecpay.com.tw/2866/) |
 | Apple Pay | The client must use Safari, or an iPhone or iPad running iOS 16 or later. | [7328](https://developers.ecpay.com.tw/7328/) |
 | TWQR mobile payment | Requires an application to ECPay and O'Pay. NT$ 6 to NT$ 49,999 per transaction. | [36991](https://developers.ecpay.com.tw/36991/) |
 | WeChat Pay | Requires an application to ECPay. NT$ 6 to NT$ 500,000 per transaction. | [56448](https://developers.ecpay.com.tw/56448/) |
-| BNPL cardless installments | The client applies on the ECPay page, and ECPay sends the payment result only after approval; the documented approval time is 1 to 3 business days. NT$ 50 to NT$ 500,000 per transaction; the minimum for Yu Fu (URICH) cardless installments is NT$ 1,000. | [36659](https://developers.ecpay.com.tw/36659/) |
+| BNPL cardless installments | The client applies on the ECPay page, and ECPay sends the payment result only after approval; the documented approval time is 1 to 3 business days. NT$ 50 to NT$ 500,000 per transaction; the minimum for URICH (裕富) cardless installments is NT$ 1,000. | [36659](https://developers.ecpay.com.tw/36659/) |
 | E-payment | JKOPay and iPASS MONEY. The ECPay documentation does not state amount limits or how to apply; confirm with ECPay before activation. | [2862](https://developers.ecpay.com.tw/2862/), [5679](https://developers.ecpay.com.tw/5679/) |
 | ECPay PAY | The client pays with the ECPay PAY app: on a computer by scanning the QR code on the payment page, and on a phone by opening the app from the payment page. The payment methods available in the app depend on the services enabled for the ECPay account. | [53379](https://developers.ecpay.com.tw/53379/) |
 
@@ -122,8 +135,8 @@ Whichever method the client pays with, the module credits the invoice according 
 Flexible installments (also called consumer-paid installments) are an add-on service of the ECPay credit card payment page; the handling fee for the installments is paid by the cardholder. According to the ECPay [documentation](https://developers.ecpay.com.tw/41284/):
 
 - For purchases of NT$ 1,000 or more, the cardholder can select flexible installments on the ECPay credit card payment page, pay the handling fee once, and split the payment into 6, 12, 24 or 30 installments depending on the amount.
-- Flexible installments cannot be used on their own, and no parameter specifies or disables them when an order is created. They therefore appear on the ECPay payment page of credit card (`ecpay_credit`) and are not a separate payment method.
-- Contracted merchants that need the service disabled should contact their ECPay sales representative; general members cannot apply to disable it.
+- Flexible installments cannot be used on their own, and no parameter specifies or disables them when an order is created. They therefore appear on the ECPay payment page for credit card payments (`ecpay_credit`) and are not a separate payment method.
+- Contracted members that need the service disabled should contact their ECPay sales representative; general members cannot apply to disable it.
 - Debit cards are not supported.
 
 The credit card settings provide the "Flexible installment note on the invoice page" option. When enabled, invoices of NT$ 1,000 or more show a note beside the payment button. The option affects only the text on the invoice page and does not change what is sent to ECPay; confirm that the ECPay account provides the service before enabling it.
@@ -131,7 +144,7 @@ The credit card settings provide the "Flexible installment note on the invoice p
 The behavior in the ECPay test environment is as follows; the applicable banks, periods and rates in the production environment depend on the ECPay account:
 
 - An order of NT$ 999 is not offered flexible installments; orders of NT$ 1,000 and NT$ 1,500 can be split into 6 or 12 installments; an order of NT$ 30,000 can be split into 6, 12, 24 or 30 installments.
-- The payment page shows the handling fee amount and states that the fee is not split into installments and that the cardholder will receive two credit card transactions.
+- The payment page shows the handling fee amount and states that the fee is not split into installments and that the cardholder will see two credit card transactions.
 - The payment page of credit card installments with specified periods (`ecpay_installment`) does not offer flexible installments.
 
 ## Settings
@@ -152,9 +165,10 @@ The behavior in the ECPay test environment is as follows; the applicable banks, 
 | Payment methods available in ECPay PAY (綠界PAY 可用的付款方式) | ECPay PAY only. "Credit card" (default) or "All". With "All", clients can use the enabled payment methods in the app; for ATM and convenience store payments, the payment details are shown only in ECPay PAY, and the invoice is credited once the payment is made. |
 | Hidden payment methods (隱藏的付款方式) | All payment methods only. Payment methods not shown on the ECPay payment page, separated by commas, for example `ATM,CVS`. See [All payment methods](#all-payment-methods). |
 | Merchant check code (商家檢查碼) | Credit card, credit card installments, ECPay PAY and All payment methods only; optional. Available in the ECPay merchant portal under "信用卡收單 → 信用卡授權資訊" (credit card acquiring → credit card authorization information). When set, a refund from the admin area first queries ECPay for the transaction status; see [Refunds from the admin area](#refunds-from-the-admin-area). Test mode uses ECPay's public test value. |
-| E-mail payment details after a code is issued (取號後寄送繳費資訊) | ATM, convenience store code, convenience store barcode and All payment methods only; off by default. See [Payment details e-mail](#payment-details-e-mail). |
+| E-mail payment details after they are issued (取號後寄送繳費資訊) | ATM, convenience store code, convenience store barcode and All payment methods only; off by default. See [Payment details e-mail](#payment-details-e-mail). |
 | Reminder before the payment deadline (hours) (繳費期限前提醒（小時）) | ATM, convenience store code, convenience store barcode and All payment methods only; optional; the maximum is 720. See [Payment deadline reminder](#payment-deadline-reminder). |
-| Notify administrators of undelivered e-mails (信件未寄出時通知管理員) | ATM, convenience store code, convenience store barcode and All payment methods only; off by default. An e-mail is sent when a payment details e-mail or a payment deadline reminder cannot be sent. |
+| Notify the client after the payment deadline passes (繳費期限屆滿後通知客戶) | ATM, convenience store code, convenience store barcode and All payment methods only; off by default. See [Expiry notice](#expiry-notice). |
+| Notify administrators of undelivered e-mails (信件未寄出時通知管理員) | ATM, convenience store code, convenience store barcode and All payment methods only; off by default. An e-mail is sent when a payment details e-mail, a payment deadline reminder or an expiry notice cannot be sent. |
 | Convenience store barcode on the invoice page (帳單頁提供超商條碼) | Convenience store code only; off by default. See [Convenience store code to barcode](#convenience-store-code-to-barcode). |
 | Payment deadline (繳費期限) | 1 to 60 days for ATM; in minutes for convenience store code, with a maximum of 43200; 1 to 30 days for convenience store barcode. |
 | Minimum amount (最低金額), Maximum amount (最高金額) | Optional. The payment button is not shown when the invoice amount is outside the range. The actual limits of each payment method are set by the ECPay contract. |
@@ -164,10 +178,11 @@ The behavior in the ECPay test environment is as follows; the applicable banks, 
 | Query ECPay for missed notifications (漏接通知時向綠界查詢) | Off by default. See [Scheduled query](#scheduled-query). |
 | Notify administrators of payment issues (異常時通知管理員) | Off by default. An e-mail is sent when a payment is not credited, crediting fails or a refund result is unknown. When unchecked, events are still recorded on the overview page. See [Administrator alerts](#administrator-alerts). |
 | Daily reconciliation (每日對帳) | Off by default. Enable this on one payment method per Merchant ID. See [Daily reconciliation](#daily-reconciliation). |
-| Notify administrators of reconciliation results (對帳結果通知管理員) | Off by default. An e-mail is sent when the daily reconciliation finds discrepancies or cannot be completed. When unchecked, results are still recorded in the Gateway Log and on the overview page. |
+| Credit card funding reconciliation (信用卡撥款對帳) | Off by default. Enable this on one payment method per Merchant ID; it does not run in test mode. See [Credit card funding reconciliation](#credit-card-funding-reconciliation). |
+| Notify administrators of reconciliation results (對帳結果通知管理員) | Off by default. An e-mail is sent when the daily reconciliation or the credit card funding reconciliation finds discrepancies or cannot be completed. When unchecked, results are still recorded in the Gateway Log and on the overview page. |
 | Transaction record retention (months) (交易紀錄保留月數) | Optional; 6 to 120; leave blank to keep records indefinitely. See [Transaction record retention](#transaction-record-retention). |
 | Test mode (測試模式) | Uses the ECPay test environment and the public test merchant instead of the entered Merchant ID and keys. Notifications received are logged only and do not credit invoices. |
-| Allow crediting in test mode (測試模式允許入帳) | Lets test-mode notifications credit invoices as well, for verifying the complete flow on a test site. The test keys are public; do not enable this on a production site. |
+| Allow crediting in test mode (測試模式允許入帳) | Lets test-mode notifications credit invoices as well, for verifying the complete flow; intended for standalone test sites. The test keys are public, so a notification is processed only when the payment form was recorded by the module, the amount matches and the invoice is assigned to this payment method; see [Security](#security). When testing on a production site, leave Show on Order Form unticked and clear this setting when testing is complete. |
 | Admin language (後台語言) | Traditional Chinese or English; the default is Traditional Chinese. See [Admin language](#admin-language). |
 | Environment check (環境檢查) | Read-only. Lists the status of the PHP version, the `curl` extension (and `openssl` for convenience store code), the notification endpoint files, the hook file and the transaction table, together with the result of [key verification](#key-verification). "Items need attention" is shown when an extension or file is missing or the keys fail verification. |
 
@@ -186,6 +201,7 @@ After the Merchant ID and keys are saved, "Environment check" on the settings pa
 - A passed result is kept for 24 hours; when verification fails or cannot be confirmed, at most one query is sent every 5 minutes. Payment methods that use the same Merchant ID and keys share the result, and a new query is sent after the settings change.
 - The cached record is named with a hash of the Merchant ID and keys and does not contain the keys themselves.
 - Requires the `curl` extension. The line is not shown when the extension is not installed.
+- Payment methods that have not been activated in Payment Gateways are not verified, and their settings are not read.
 
 ### Client-facing languages
 
@@ -211,11 +227,12 @@ The settings pages and admin pages can be shown in Traditional Chinese or Englis
 | Settings of "ECPay Overview" (綠界 ECPay 總覽) (Addon Modules → Configure) | The overview page, the CSV export of transaction records and the Dashboard summary. |
 | Settings of "ECPay E-Invoice" (綠界 ECPay 電子發票) (Addon Modules → Configure) | The e-invoice settings page, the admin pages, the CSV export of e-invoice records and the e-invoice status on the admin invoice page. |
 
-- The following content is not affected by this setting and is always in Traditional Chinese: alert e-mails and daily digest e-mails sent to administrators, the Gateway Log, the Activity Log, the activation messages of the addon modules, and the title of the admin home widget, "綠界 ECPay".
+- The following content is not affected by this setting and is always in Traditional Chinese: alert e-mails, daily digest e-mails and monthly report e-mails sent to administrators, the Gateway Log, the Activity Log, the activation messages of the addon modules, and the title of the Dashboard widget, "綠界 ECPay".
 - Notes stored in database tables (for example, in e-invoice records, the reason issuing failed or the reason a refund could not be processed automatically) are stored in Traditional Chinese and converted to English when shown on English screens. Messages returned by ECPay and content entered by administrators (for example, a void reason or an allowance reason) are kept in the original text; a note that cannot be matched is shown as stored.
 - E-mails sent to clients, the invoice page and the client area follow [Client-facing languages](#client-facing-languages) and are unrelated to this setting.
 - The default display names of the payment methods (for example "綠界 ECPay - 信用卡", the credit card gateway) do not change with this setting and can be changed in Display Name under Payment Gateways.
 - On English screens, menu names of the ECPay merchant portal are kept in the original text for cross-reference.
+- When WHMCS stores the settings of a payment method in encrypted form, the module reads this setting through the WHMCS `getGatewayVariables()` function instead. A payment method for which this setting has not been saved is shown in Traditional Chinese.
 - Dropdown settings of the addon modules are stored by WHMCS as the option text. After the language is switched, the module rewrites the saved options into the text of that language when the Addon Modules settings page is opened; the option text of both languages is recognized, and each setting has the same effect before and after the switch. After switching the language and saving, open the settings page again and confirm that each dropdown still shows the original option before changing other settings.
 - When a dropdown setting of the e-invoice addon module holds a value that is not among its options, the admin page lists the name of the setting and the first option is used. Select the option again under Addon Modules and save. The zero tax rate reason is read from its leading code; when the code is valid, that code is used and the setting is not listed.
 
@@ -253,25 +270,31 @@ Notification endpoints (only those of the activated payment methods need to be a
 
 When [online allowances](#online-allowance) of e-invoices are used, `/modules/gateways/callback/ecpay_invoice.php` must be allowed as well. Notifications to this endpoint come from the ECPay e-invoice server.
 
+The convenience store barcode images in the [payment details e-mail](#payment-details-e-mail) and the [payment deadline reminder](#payment-deadline-reminder) are served by `/modules/gateways/callback/ecpay_code39.php`. Requests to this endpoint come from the mail client of the recipient or the image proxy of the mail service, not from ECPay; the URL uses the WHMCS System URL, not the "Notification URL" setting. When a WAF or CDN blocks this path, the barcode images in the e-mail are not displayed, and the client can still pay with the numbers in the e-mail or print the barcodes from the invoice page through the link.
+
 When no notification is received, check "Billing → Gateway Log" in the WHMCS admin area first. An entry means that ECPay can connect, and the result column states the reason for the rejection; when there is no entry at all, the notification is usually blocked by a firewall, CDN or WAF.
 
 ## Payment flow
 
 1. The client opens the invoice and clicks the payment button to go to the ECPay payment page.
 2. For ATM, convenience store code and convenience store barcode, payment details are issued first. After ECPay sends the result, the invoice page shows the transfer account, payment code or barcode until it expires, the payment is completed or the invoice amount changes.
-3. For cardless installments, an application is submitted first. After ECPay notifies that the application was received, the invoice page shows a pending-approval notice for 7 days.
+3. For cardless installments, an application is submitted first. After ECPay sends notice that the application was received, the invoice page shows a pending-approval notice for 7 days.
 4. ECPay PAY shows a QR code to be scanned with the app (on a phone, a button that opens the app); the payment method is chosen in the app.
 5. With All payment methods, the client chooses on the ECPay payment page, and the rest of the flow depends on the chosen payment method.
 6. After the client pays (for cardless installments, after approval), ECPay sends the payment result, and the module credits the invoice in WHMCS once verification passes.
 
 ### Payment details e-mail
 
-The settings of ATM, convenience store code, convenience store barcode and All payment methods provide "E-mail payment details after a code is issued". When enabled, the module sends one e-mail when it receives the payment details notification. The e-mail contains the payment details, the amount due, the payment deadline and a link to the invoice.
+The settings of ATM, convenience store code, convenience store barcode and All payment methods provide "E-mail payment details after they are issued". When enabled, the module sends one e-mail when it receives the payment details notification. The e-mail contains the payment details, the amount due, the payment deadline and a link to the invoice.
 
 - The e-mail is sent through the WHMCS `SendEmail` API with the invoice as the related item; the recipient, sender and e-mail wrapper follow the WHMCS mail settings.
 - Sent once per transaction; when ECPay resends the payment details notification, the e-mail is not sent again. When the client obtains new payment details (which creates a new transaction), another e-mail is sent.
 - The e-mail language follows the language the client has set in WHMCS, or the system default language when none is set. See [Client-facing languages](#client-facing-languages).
-- The e-mail for convenience store barcode lists only the three barcode numbers; the barcode image is printed by the client from the invoice page.
+- The numbers, amount and payment deadline on the invoice page carry the `ecpay-value` class; their colour follows the surrounding text, and a theme can style them through this class.
+- The ATM payment bank is shown as the code followed by the name, for example "004 Bank of Taiwan". The invoice page and the e-mail use the language of the client, and the transaction records on the admin invoice page follow the [admin language](#admin-language); a code that the module does not list is shown without a name.
+- The e-mail for convenience store barcode contains the images of the three barcodes, with the number below each image, and a link labelled "Open invoice to print barcodes". The images are Code 39 PNG files generated by the image endpoint of the module, `/modules/gateways/callback/ecpay_code39.php`, from the barcode content in the URL; the GD extension is not required.
+- Each image URL carries the payment deadline and a signature and stops working after the payment deadline; no image is output when the content has been altered. The signing key is generated randomly by the module and stored in `mod_ecpay_state`; it is unrelated to the ECPay keys.
+- When the mail client does not load external images, the barcode images are not displayed, and the client can open the invoice page through the link in the e-mail to print them. When the image endpoint file has not been uploaded, the System URL is not a valid HTTPS or HTTP URL, or the signing key cannot be stored, the e-mail lists only the three numbers and refers to the invoice page for printing.
 - No e-mail is sent for the application notification of cardless installments.
 - A delivery failure does not affect the issuing of payment details; the result is recorded in the Gateway Log.
 
@@ -280,12 +303,27 @@ The settings of ATM, convenience store code, convenience store barcode and All p
 The settings of ATM, convenience store code, convenience store barcode and All payment methods provide "Reminder before the payment deadline (hours)". When set, the WHMCS cron sends one reminder e-mail when a transaction with issued payment details that remains unpaid enters this period before the payment deadline. The e-mail contains the payment details, the amount due, the payment deadline and a link to the invoice.
 
 - Requires `includes/hooks/ecpay.php` to be uploaded and the WHMCS system cron to run normally. Reminders are sent when the cron runs, so the actual sending time depends on the cron interval.
-- Each transaction is reminded once. A failed delivery is not retried; the result is recorded in the Gateway Log.
-- No reminder is sent in the following cases: the invoice is no longer Unpaid; the unpaid amount of the invoice differs from the amount when the payment details were issued; the client has obtained new payment details (only the payment details currently shown on the invoice page are reminded); the payment period is shorter than twice the reminder hours, for example a payment deadline of 1 day with a reminder of 24 hours.
-- Cardless installment applications are not reminded.
+- One reminder is sent per transaction. A failed delivery is not retried; the result is recorded in the Gateway Log.
+- No reminder is sent in the following cases: the invoice is no longer Unpaid; the unpaid amount of the invoice differs from the amount when the payment details were issued; the client has obtained new payment details (a reminder is sent only for the payment details currently shown on the invoice page); the payment period is shorter than twice the reminder hours, for example a payment deadline of 1 day with a reminder of 24 hours.
+- No reminder is sent for cardless installment applications.
 - At most 20 transactions are processed per cron run.
 - No reminder is sent in test mode unless "Allow crediting in test mode" is checked.
-- This setting is independent of "E-mail payment details after a code is issued". The delivery method and language of the e-mail are the same as for the [payment details e-mail](#payment-details-e-mail).
+- This setting is independent of "E-mail payment details after they are issued". The delivery method and language of the e-mail are the same as for the [payment details e-mail](#payment-details-e-mail).
+
+### Expiry notice
+
+The settings of ATM, convenience store code, convenience store barcode and All payment methods provide "Notify the client after the payment deadline passes" (繳費期限屆滿後通知客戶), off by default. When checked, the WHMCS cron sends one e-mail when a transaction with issued payment details remains unpaid 60 minutes after its payment deadline (3 days for convenience store barcodes). The e-mail states that the earlier payment details are no longer valid and contains the original payment deadline and a link to the invoice, where the client can obtain new payment details; the amount due is included when the unpaid amount of the invoice is the same as when the payment details were issued.
+
+- Requires `includes/hooks/ecpay.php` to be uploaded and the WHMCS system cron to run normally. Notices are sent when the cron runs, so the actual sending time depends on the cron interval.
+- The wait leaves time for the payment notification from ECPay to arrive. ECPay reports the result of a convenience store barcode payment two days after payment, so the wait for barcodes is 3 days. The e-mail does not contain the expired account number, payment code or barcode.
+- One notice is sent per transaction. A failed delivery is not retried; the result is recorded in the Gateway Log, and administrators are also notified when "Notify administrators of undelivered e-mails" is checked.
+- No notice is sent in the following cases: the invoice is no longer Unpaid; the same invoice has another set of issued payment details whose notice is due later (only the last one is notified; when the payment method of that set does not have this setting enabled, no notice is sent for the invoice); the payment deadline passed before the first cron run after this setting was checked.
+- After a cron outage, only transactions whose notice became due within the last 24 hours are notified. After the setting is unchecked, the progress is cleared at the next cron run; checking it again starts from that time.
+- No notice is sent for cardless installment applications.
+- At most 20 transactions are processed per cron run; the rest are processed in the next run.
+- No notice is sent in test mode unless "Allow crediting in test mode" is checked.
+- The module does not change the status of the invoice or the transaction; expired payment details are no longer shown on the invoice page, and the client can obtain new ones.
+- This setting is independent of "E-mail payment details after they are issued" and "Reminder before the payment deadline (hours)". The delivery method and language of the e-mail are the same as for the [payment details e-mail](#payment-details-e-mail).
 
 ### Convenience store code to barcode
 
@@ -331,7 +369,7 @@ Refunds from the admin area return the TWD amount of the original transaction to
 
 When a foreign-currency invoice is collected through the conversion of this module, the e-invoice is issued for the TWD amount actually charged. See [Amounts and items](#amounts-and-items).
 
-The WHMCS developer documentation does not state how "Convert To For Processing" passes the amount and currency to the gateway module, which currency is passed for refunds, or the currency of the credited amount. The flow above is not verified on an actual WHMCS installation; before activation, complete a payment, crediting and a refund with a foreign-currency invoice on a test site.
+The WHMCS developer documentation does not state how "Convert To For Processing" passes the amount and currency to the gateway module, which currency is passed for refunds, or the currency of the credited amount. The flow above has not been verified on an actual WHMCS installation; before activation, complete a payment, crediting and a refund with a foreign-currency invoice on a test site.
 
 ## Scheduled query
 
@@ -354,7 +392,7 @@ When the module creates a payment form, it records the trade number in `mod_ecpa
 | ATM, convenience store and cardless installments, before the payment details (application) notification is received | 1 hour, 1 day, 3 days, 7 days and 14 days |
 | ATM and convenience store with payment details issued; cardless installments applied for (including those issued through All payment methods) | Every 12 hours, until 3 days after the payment deadline (for cardless installments, 7 days after the application) |
 
-- At most 10 transactions are queried per cron run, and the payment methods take priority in turn.
+- At most 10 transactions are queried per cron run, with priority rotating among the payment methods.
 - When ECPay responds that queries are too frequent (HTTP 403), queries for all payment methods pause for about 35 minutes.
 - When ECPay reports no such order twice, the times in between are skipped and one more query is sent only at the last time point of the schedule.
 - When ECPay cannot be reached, queries for that payment method are postponed by 15 minutes and do not count toward the number of queries.
@@ -373,7 +411,7 @@ When the query result is paid but any of the following applies, the module only 
 ### Notes
 
 - ECPay query results cannot distinguish simulated payments. Once the module receives a simulated payment notification, it marks the transaction: scheduled queries stop, the admin invoice page offers no query, and daily reconciliation does not list it as a discrepancy. However, when a simulated payment is run against a production order and its notification is not delivered, a query treats the order as paid. Simulated payments must not be used on production invoices.
-- In test mode without "Allow crediting in test mode" checked, transactions are not recorded and not queried.
+- In test mode without "Allow crediting in test mode" checked, transactions are not recorded and not queried. With it checked, the trade number is recorded whenever a payment form is generated, whether or not scheduled query is enabled, so that notifications can be matched against it.
 - Scheduled query is a fallback for notifications that are not delivered and does not replace notifications. For ATM, convenience store and similar payment methods, the ECPay documentation states that the notification is authoritative.
 
 ## Refunds from the admin area
@@ -438,7 +476,9 @@ Responses from the ECPay capture and refund API and from the credit card transac
 | TWQR | According to the ECPay documentation, handled in the O'Pay portal |
 | Apple Pay, WeChat Pay, e-payment, cardless installments | The ECPay documentation does not state whether the capture and refund API applies, so the module does not offer refunds. Confirm the refund method with ECPay |
 
-After a refund is completed at ECPay or O'Pay, record it manually in WHMCS.
+When "Refund through Gateway" is selected on the Refund tab for the payment methods above, the module always declines: no request is sent to ECPay, the invoice and the funds are unchanged, and WHMCS reports that the refund failed. When a gateway module does not define a refund function, WHMCS records "Refund through Gateway" as a successful refund; for this reason every payment method defines a refund function.
+
+After a refund is completed at ECPay or O'Pay, record it on the Refund tab by selecting "Manual Refund Processed Externally" as the Refund Type.
 
 ## Transaction information in the admin area
 
@@ -456,12 +496,12 @@ On WHMCS 8.2 or later, when a transaction ID is clicked under "Billing → Trans
 
 After `includes/hooks/ecpay.php` is uploaded, the invoice page in the WHMCS admin area shows the ECPay transaction records of the invoice (the latest 20); nothing is shown when the invoice has no ECPay transactions. The content is output through the WHMCS `AdminInvoicesControlsOutput` hook, and its position depends on the WHMCS version.
 
-- Items shown: trade number, ECPay trade number, payment method, amount, status, payment details (bank code and account, payment code or barcode numbers, payment deadline), extra payment information, and the times of creation, payment and the next scheduled query.
+- Items shown: MerchantTradeNo, ECPay trade number, payment method, amount, status, payment details (bank code, name and account; payment code or barcode numbers; payment deadline), extra payment information, and the times of creation, payment and the next scheduled query.
 - Transaction records come from `mod_ecpay_trades`. For payment methods without "Query ECPay for missed notifications" enabled, a record exists only after a payment details notification or a payment notification is received.
 - Transactions that are not yet credited offer "Query ECPay". The module [queries ECPay for the order](https://developers.ecpay.com.tw/2890/) immediately and credits the invoice when the order is paid, the invoice is Unpaid, and the invoice ID, payment method and amount all match the record; the result is shown above the transaction records. The crediting process is the same as for payment notifications and does not credit the invoice twice.
 - "Query ECPay" does not require "Query ECPay for missed notifications" to be enabled and does not change the scheduled query timetable. It requires the `curl` extension and a connection from the server to ECPay.
 - No query is offered in the following cases: the transaction is credited or is being credited; the transaction has received a simulated payment notification; the payment method is not active or has no keys configured; test mode is on without "Allow crediting in test mode" checked.
-- ATM, convenience store code and convenience store barcode transactions with issued payment details that have not expired offer "Resend payment details", which e-mails the payment details of the transaction to the client once more. The content is the same as the [payment details e-mail](#payment-details-e-mail), and "E-mail payment details after a code is issued" does not need to be enabled. Nothing is sent when the invoice is no longer Unpaid, the unpaid amount differs from the amount when the payment details were issued, or the client has obtained new payment details. The payment details of a transaction are not sent again within 5 minutes; the result is recorded in the Gateway Log.
+- ATM, convenience store code and convenience store barcode transactions with issued payment details that have not expired offer "Resend payment details", which e-mails the payment details of the transaction to the client once more. The content is the same as the [payment details e-mail](#payment-details-e-mail), and "E-mail payment details after they are issued" does not need to be enabled. Nothing is sent when the invoice is no longer Unpaid, the unpaid amount differs from the amount when the payment details were issued, or the client has obtained new payment details. The payment details of a transaction are not sent again within 5 minutes; the result is recorded in the Gateway Log. The [transactions](#transactions) tab of the overview page offers the same resend, and both share this interval.
 - The query and resend links carry a verification token that is bound to the action, invoice, transaction and administrator session and is invalid in other sessions.
 - ECPay limits the query frequency, so many queries within a short time may make the function temporarily unavailable.
 
@@ -474,14 +514,15 @@ When any of the following occurs, the module records an event and, depending on 
 | Payment not credited; manual confirmation required | A payment notification is received, but the invoice is not found or the currency of the invoice does not match the order; or the scheduled query result is paid, but the invoice is no longer Unpaid, the invoice does not exist, or the invoice ID, payment method or amount does not match the record. | Notify administrators of payment issues |
 | Crediting failed | An error occurred while crediting, or WHMCS did not write the payment record. | Notify administrators of payment issues |
 | Refund result unknown | The refund request was sent, but no definite reply was obtained from ECPay. | Notify administrators of payment issues |
-| E-mail not sent | A payment details e-mail or a payment deadline reminder e-mail could not be sent. | Notify administrators of undelivered e-mails |
+| E-mail not sent | A payment details e-mail, a payment deadline reminder e-mail or an expiry notice e-mail could not be sent. | Notify administrators of undelivered e-mails |
 | Daily reconciliation found discrepancies, Daily reconciliation not completed | See [Daily reconciliation](#daily-reconciliation). | Notify administrators of reconciliation results |
+| Funding reconciliation found discrepancies, Funding reconciliation not completed | See [Credit card funding reconciliation](#credit-card-funding-reconciliation). | Notify administrators of reconciliation results |
 
 - The e-mail contains the invoice ID, trade number, ECPay trade number, amount, payment method, environment and suggested handling, and does not contain the keys.
-- The same event of the same transaction is recorded and notified once. The alert e-mails of the three settings are limited to a combined 20 per hour, and e-mails over the limit are not sent later; each event is still recorded in the Gateway Log.
+- The same event of the same transaction is recorded once and triggers one notification. The alert e-mails of the three settings are limited to a combined 20 per hour, and e-mails over the limit are not sent later; each event is still recorded in the Gateway Log.
 - Alerts are triggered only by notifications that pass CheckMacValue verification, responses from ECPay APIs and the processes of the module itself. Requests that fail verification do not trigger alerts.
 - The settings are per payment method and must be checked for each one. Recipients follow the notification settings of the WHMCS administrator accounts.
-- Events are recorded in `mod_ecpay_state` whether or not an e-mail is sent, kept for 60 days, and listed under "Recent events" on the [admin overview page](#admin-overview-page), which states whether the alert e-mail was sent. When the alert settings are not checked, events can be seen on the overview page, in the [Dashboard summary](#dashboard-summary) or in the [daily digest e-mail](#daily-digest-e-mail).
+- Events are recorded in `mod_ecpay_state` whether or not an e-mail is sent, kept for 60 days, and listed under "Recent issues" on the [admin overview page](#admin-overview-page), which states whether the alert e-mail was sent or the event was posted to the webhook. When the alert settings are not checked, events can be seen on the overview page, in the [Dashboard summary](#dashboard-summary) or in the [daily digest e-mail](#daily-digest-e-mail), or sent to Discord, Slack or Telegram through [Webhook notifications](#webhook-notifications). An event can be marked as handled on the overview page once it has been dealt with.
 
 ### List of e-mails
 
@@ -489,21 +530,111 @@ The e-mails the module sends through WHMCS are listed below. Each has its own se
 
 | E-mail | Recipient | Setting | Volume |
 |---|---|---|---|
-| Payment details e-mail | Client | "E-mail payment details after a code is issued" of the payment method | One each time payment details are issued. |
+| Payment details e-mail | Client | "E-mail payment details after they are issued" of the payment method | One each time payment details are issued. |
 | Payment deadline reminder | Client | "Reminder before the payment deadline (hours)" of the payment method; not sent when blank | One for each unpaid set of issued payment details. |
-| Resend payment details | Client | None; run by an administrator on the admin invoice page | One per action. |
+| Expiry notice | Client | "Notify the client after the payment deadline passes" of the payment method | One for each set of issued payment details that expires unpaid; when an invoice has several, only the last one. |
+| Resend payment details | Client | None; run by an administrator on the admin invoice page or the "Transactions" tab of the overview page | One per action; at most one per transaction within 5 minutes. |
 | Payment not credited, crediting failed, refund result unknown | Administrators | "Notify administrators of payment issues" of the payment method | One per event per transaction. |
 | E-mail not sent | Administrators | "Notify administrators of undelivered e-mails" of the payment method | One per event per transaction. |
 | Daily reconciliation found discrepancies, daily reconciliation not completed | Administrators | "Notify administrators of reconciliation results" of the payment method | At most one per Merchant ID per day. |
+| Funding reconciliation found discrepancies, funding reconciliation not completed | Administrators | "Notify administrators of reconciliation results" of the payment method | Discrepancies: at most one per Merchant ID per funding date. Not completed: at most one per Merchant ID per day; one per funding date when the file contains rows that cannot be parsed; one for each distinct message replied by ECPay. |
 | E-invoice issuing failed | Administrators | "Notify administrators when issuing fails" of the e-invoice addon module | One each time an e-invoice is marked as Failed. |
 | E-invoice not processed automatically after a refund | Administrators | "Notify administrators when a refund cannot be processed automatically" of the e-invoice addon module | One per refunded amount. |
 | Number range stock low, no number range set for the next period | Administrators | "Notify administrators when number ranges run low" of the e-invoice addon module | One per period for each. |
 | Daily digest | Administrators | "Daily digest e-mail" of the overview addon module | At most one per day. |
+| Monthly report | Administrators | "Monthly report e-mail" of the overview addon module | At most one per month. |
 
 - The three administrator alerts of the payment methods are limited to a combined 20 per hour.
 - Turning off any alert does not affect the feature itself: events, reconciliation results, e-invoice status and number range stock are still recorded as usual and shown on the corresponding admin pages.
 - Notices of e-invoice issuing, voiding and allowances are sent to clients by ECPay; they do not go through the WHMCS mail settings and are not counted in the volumes above.
 - When the number of e-mails is limited, the immediate alerts can be turned off, with only "Send only when items need attention" of the [daily digest e-mail](#daily-digest-e-mail) enabled.
+
+### Webhook notifications
+
+The settings of "ECPay Overview" (Addon Modules → Configure) provide "Webhook URL" (Webhook 網址). After a Discord or Slack Incoming Webhook URL is entered, the items checked below are also posted to that channel as plain-text messages, without using the WHMCS mail settings and without counting towards the number of e-mails. None of the items is posted by default. The same items can also be sent to Telegram or to a custom URL; see [Telegram notifications](#telegram-notifications) and [Custom webhook](#custom-webhook).
+
+| Setting | Content posted |
+|---|---|
+| Webhook: payment issues (Webhook：款項異常) | Payment not credited, crediting failed, refund result unknown. |
+| Webhook: e-mail not sent (Webhook：信件未寄出) | The payment details e-mail, the payment deadline reminder or the expiry notice could not be sent. |
+| Webhook: reconciliation results (Webhook：對帳結果) | Discrepancies and incomplete runs of daily reconciliation and credit card funding reconciliation. |
+| Webhook: e-invoices (Webhook：電子發票) | E-invoice issuing failed, not processed automatically after a refund, number range stock low, no number range set for the next period. |
+| Webhook: payment received (Webhook：入帳通知) | The invoice ID, payment method and amount after a payment is credited, without client data. See [Payment notification](#payment-notification). |
+| Webhook: daily digest (Webhook：每日摘要) | The content of the [daily digest e-mail](#daily-digest-e-mail). The options are the same as for the daily digest e-mail, and it is posted at the same hour. |
+| Webhook: monthly report (Webhook：月結報表) | A summary of the [monthly report](#monthly-report) for the previous month, with the same content as the monthly report e-mail, posted once a month. See [Monthly delivery](#monthly-delivery). |
+
+- These settings are independent of the e-mail settings: e-mail only, webhook only, or both may be enabled. The content is the same as that of the e-mails and contains no keys.
+- The URL must be `https://discord.com/api/webhooks/…` or `https://hooks.slack.com/services/…`, with `https://` in lower case; a URL in any other format is not used, nothing is posted, and a notice is shown at the top of the overview page. The URL contains a token; it is stored in a password field and does not appear on pages or in records.
+- The same event of the same transaction is posted only once. At most 30 event notifications are posted per hour and the excess is not posted later; the daily digest, the monthly report and payment notifications are not counted.
+- A failed post is not retried; for the custom webhook, [Retry on failure](#retry-on-failure) can be enabled separately. The event is still recorded in `mod_ecpay_state` and listed on the overview page; a failed daily digest post is recorded in the Activity Log. A number range reminder is not repeated once either the e-mail or the webhook post has been delivered.
+- Once configured, "Send test message" on the [admin overview page](#admin-overview-page) posts one message with fixed content to each configured target and shows whether each succeeded or failed. The test message is sent regardless of which of the above settings are checked and does not count towards the hourly limit; it can be sent at most once every 30 seconds, and the result is recorded in the Activity Log.
+- The connection and response timeout for each destination is 5 seconds in total, 3 seconds each when two destinations are configured, and 2 seconds each when three are configured. When an issue occurs while a payment notification is being processed, the post is made before the reply to ECPay; when the services do not respond, that reply is delayed by at most 6 seconds.
+- The overview addon module must be activated. The e-invoice items additionally require the e-invoice addon module.
+
+### Telegram notifications
+
+The settings of "ECPay Overview" provide "Telegram Bot Token" and "Telegram Chat ID". When both are set, the items checked under [Webhook notifications](#webhook-notifications) are also sent to that chat as plain-text messages; this can be used together with "Webhook URL". Nothing is sent by default.
+
+- The Bot Token is issued by @BotFather on Telegram. The Chat ID is the numeric ID of the chat, group or channel that receives the notifications (negative for groups and channels), or the name of a public channel starting with `@`; the bot must have been added to the group or channel.
+- The items sent follow the settings whose names start with "Webhook:"; Telegram has no separate set of switches, and none of the items is sent by default.
+- Messages are sent to `api.telegram.org` through `sendMessage` of the Telegram Bot API as plain text, without formatting markup and with link previews disabled; content longer than 3,800 characters is truncated. Delivery is determined by the `ok` field of the response.
+- When only one of the Bot Token and the Chat ID is set, or either is malformed, nothing is sent and a notice is shown at the top of the overview page. The Bot Token is stored in a password field and does not appear on pages, in records or in the [diagnostic report](#diagnostic-report).
+- When both "Webhook URL" and Telegram are configured, each notification is sent to both, and it is treated as sent once either is delivered. The hourly limit, the handling of failed posts and the timeout are the same as for [Webhook notifications](#webhook-notifications).
+
+### Custom webhook
+
+The settings of "ECPay Overview" provide "Custom webhook URL" (自訂 Webhook 網址) and "Custom webhook signing secret" (自訂 Webhook 簽章金鑰). Once the URL is entered, the items checked under [Webhook notifications](#webhook-notifications) are also sent to that URL as a JSON POST, for an in-house system or another service to receive. It can be used together with "Webhook URL" and Telegram. Nothing is sent by default.
+
+| Field | Content |
+|---|---|
+| `source` | Always `whmcs-ecpay-gateway`. |
+| `id` | The identifier of the notification, 32 hexadecimal characters. It stays the same when the notification is retried. |
+| `category` | `payment` (payment issues), `mail` (e-mail not sent), `statement` (reconciliation results), `invoice` (e-invoices), `paid` (payment received), `digest` (daily digest), `monthly` (monthly report) or `test` (test message). |
+| `subject` | The subject of the notification. |
+| `text` | The content of the notification as plain text, the same as the alert e-mail; content beyond 4,000 characters is truncated. |
+| `timestamp` | The time this request is sent (Unix seconds). |
+| `occurred` | The time the notification was created (Unix seconds). It stays the same when the notification is retried. |
+| `attempt` | The number of the delivery attempt: 1 for the first post, increased by 1 on each retry. |
+
+```json
+{"source":"whmcs-ecpay-gateway","id":"3f9c2a7b5d1e48a6b0c4d2e8f1a37b59","category":"payment","subject":"…","text":"…","timestamp":1798000000,"occurred":1798000000,"attempt":1}
+```
+
+- The request is a POST with `Content-Type: application/json`, encoded in UTF-8. An HTTP 2xx status is treated as delivered; the response body is not used.
+- The URL must be a domain-name URL starting with lowercase `https://` on the default port, without credentials; IP addresses are not accepted. A URL in any other format is not used, and a notice is shown at the top of the overview page. The URL is stored in a password field and does not appear on pages, in records or in the [diagnostic report](#diagnostic-report).
+- When a signing secret is entered (16 to 128 letters, digits or symbols), the request carries an `X-Ecpay-Signature` header whose value is `sha256=` followed by the HMAC-SHA256 of the raw request body calculated with that secret, in lowercase hexadecimal. The receiver should calculate the same value, compare it in constant time, and reject requests whose `timestamp` is too far from the current time.
+- Without a signing secret no signature is attached, and the receiver cannot confirm that a request comes from this module. Nothing is sent while the signing secret has an invalid format.
+- The items sent follow the settings that start with "Webhook:"; there is no separate set of switches, and none of the items is sent by default.
+- Redirects are not followed. The hourly limit and the timeout are the same as for [Webhook notifications](#webhook-notifications); when several destinations are configured, a notification is treated as sent once any of them is delivered.
+- The content is the same as the alert e-mail: it contains the trade number or invoice number, and no keys.
+
+#### Retry on failure
+
+"Custom webhook: retry on failure" (自訂 Webhook：失敗時重送) is off by default. When checked, a notification for which the custom webhook did not return 2xx is sent again by later WHMCS cron runs. When unchecked, a failed post is not retried.
+
+- A notification is retried at most 5 times, at least 5 minutes, 30 minutes, 2 hours, 6 hours and 24 hours after the previous attempt; the actual time depends on how often the WHMCS cron runs. When the fifth retry is still not delivered, retrying stops and the fact is recorded in the Activity Log.
+- A retried request keeps the original `id`, `category`, `subject`, `text` and `occurred`; `timestamp` is the time of the retry and `attempt` increases. The signature is calculated again from the body of the retried request.
+- When the receiver has processed a request and its response is lost, the same notification arrives again. The receiver should discard duplicates by `id`; when it checks how far `timestamp` is from the current time, the `timestamp` of the retried request applies.
+- Each cron run retries at most 5 notifications, in the order in which they were created, and stops at the first one that is still not delivered; the rest are left for the next run, so an unresponsive receiver is not waited for once per notification.
+- At most 50 notifications are held for retry; when the queue is full, further undelivered notifications are not added. Test messages are not retried, and notifications not sent because of the hourly limit are not queued.
+- Only the custom webhook is retried. Discord, Slack and Telegram are not.
+- The content of a notification awaiting retry (subject and text) is held in `mod_ecpay_state` and deleted when it is delivered, when retrying stops, or after 3 days. Once this setting is turned off or the custom webhook URL is cleared, nothing is retried and the held content is deleted after 3 days.
+- The number of notifications awaiting retry and the time of the oldest one are shown on the "Overview" tab of the [admin overview page](#admin-overview-page); the number is also listed in the [diagnostic report](#diagnostic-report).
+- The `hooks.php` of the overview addon module must be uploaded and the WHMCS system cron must be running.
+
+### Payment notification
+
+The settings of "ECPay Overview" provide "Webhook: payment received" (Webhook：入帳通知), off by default. When checked, the WHMCS cron posts one message for each credited transaction to the configured webhook targets (Discord, Slack, Telegram or the custom webhook), containing the invoice ID, payment method, MerchantTradeNo, ECPay trade number, amount and environment (live or test).
+
+- The message contains no client data such as names or e-mail addresses, and no Merchant ID or keys.
+- The message is not posted while the payment notification from ECPay is being handled and does not affect the response time to ECPay; it is posted at the next cron run after the payment is credited, so the actual time depends on the cron interval.
+- One message is posted per transaction. At most 10 messages are posted per cron run, 0.4 seconds apart, and the rest follow in later runs; they are not counted towards the hourly limit of event notifications.
+- "Minimum amount for payment notifications" (入帳通知的金額門檻) is optional. When set, only transactions of at least this amount (TWD) are posted; all are posted when it is blank or not in a valid format.
+- Payments credited before the first cron run after the setting was checked are not posted. After a cron outage, only payments credited within the last 24 hours are posted. After the setting is unchecked or all webhook targets are cleared, the progress is cleared at the next cron run; enabling it again starts from that time.
+- A failed delivery is not retried, and the number of undelivered messages is recorded in the Activity Log. When [Retry on failure](#retry-on-failure) of the custom webhook is enabled, undelivered messages are queued for retry; they are not queued once 25 notifications are awaiting retry, and the remaining places are kept for other notifications.
+- Payments credited from an ECPay notification or by scheduled query are posted; payments added manually in the WHMCS admin area do not pass through the module and are not posted.
+- The `category` of the custom webhook is `paid`.
+- The overview addon module must be activated and its `hooks.php` uploaded, and the WHMCS system cron must run normally.
 
 ## Daily reconciliation
 
@@ -525,10 +656,10 @@ Reconciliation runs on the first cron run after 03:00 Taiwan time each day and c
 | Paid at ECPay, not credited in WHMCS | The module has a record of the transaction but has not credited it, and WHMCS has no payment record with that ECPay trade number. |
 | Amount mismatch | The module credited the transaction, but the amount differs from the reconciliation file. |
 | Paid at ECPay, no module record | The trade number matches the format of this module (prefix, timestamp and invoice ID) and the corresponding invoice exists, but neither the module nor WHMCS has a record of the transaction. |
-| Credited in WHMCS, absent from the ECPay statement | A transaction that the module credited within the reconciliation range does not appear in the reconciliation file. |
+| Credited in WHMCS, absent from the ECPay reconciliation file | A transaction that the module credited within the reconciliation range does not appear in the reconciliation file. |
 
 - Each discrepancy is reported once. Records are stored in `mod_ecpay_state` and kept for 60 days.
-- The reconciliation file has no CheckMacValue. Results are for reference only, and the module does not credit, refund or change the status of transactions based on them. When "Paid at ECPay, not credited in WHMCS" appears, use "Query ECPay" on the admin invoice page, or handle the case manually after confirming it in the ECPay merchant portal.
+- The reconciliation file has no CheckMacValue. Results are for review only, and the module does not credit, refund or change the status of transactions based on them. When "Paid at ECPay, not credited in WHMCS" appears, use "Query ECPay" on the admin invoice page, or handle the case manually after confirming it in the ECPay merchant portal.
 - When the same Merchant ID is also used by other systems, transactions whose trade number does not match the format of this module are not listed as discrepancies. After "Trade number prefix" is changed, transactions created with the old prefix that the module has no record of are not listed either.
 - Transactions that received a simulated payment notification are not listed as discrepancies.
 - The ECPay reconciliation file does not include credit card refunds, so refunds are outside the comparison.
@@ -536,25 +667,70 @@ Reconciliation runs on the first cron run after 03:00 Taiwan time each day and c
 - ECPay allows only one reconciliation file download per minute, and the module downloads at most once per cron run. A failed download is retried after about 30 minutes, at most 3 times per day; on the third failure, administrators of payment methods with "Notify administrators of reconciliation results" checked receive "每日對帳未完成" (Daily reconciliation not completed).
 - Test mode downloads from the ECPay test environment and requires "Allow crediting in test mode" to be checked. The public test merchant is shared by all developers, so download rate limits may be encountered.
 
+## Credit card funding reconciliation
+
+The payment method settings provide "Credit card funding reconciliation" (信用卡撥款對帳). When enabled, the WHMCS cron downloads the ECPay [credit card funding reconciliation file](https://developers.ecpay.com.tw/2898/) each day, totals the transaction amounts, refunds, fees and funded amounts of that funding date, and compares the rows with the module transaction records. Results are written to the Gateway Log and shown on the [admin overview page](#admin-overview-page); when "Notify administrators of reconciliation results" is checked, an e-mail is also sent when discrepancies are found.
+
+### Enabling
+
+1. In the ECPay merchant portal, add the public IP of the server under "系統開發管理 → 系統介接設定". The file cannot be downloaded until the IP is added.
+2. Confirm that `includes/hooks/ecpay.php` is uploaded and the WHMCS system cron runs normally.
+3. Check "Credit card funding reconciliation" in the payment method settings. Reconciliation is per Merchant ID; enable it on one payment method per Merchant ID. When several payment methods have it enabled, only one of them runs it.
+4. For e-mail alerts, check "Notify administrators of reconciliation results" on the same payment method.
+
+### What is reconciled
+
+The reconciliation runs after 15:00 Taiwan time each day. It works by the date on which funds are transferred to the merchant's ECPay account (`PayDateType=enter`), one date at a time starting from the previous day, and downloads at most one file per cron run. The discrepancies listed are:
+
+| Discrepancy | Description |
+|---|---|
+| Transaction amount mismatch in the funding file | The transaction amount in the funding file differs from the amount recorded by the module. |
+| Funded by ECPay, not credited in WHMCS | The module has a record of the transaction but has not credited it, and WHMCS has no payment with that ECPay trade number. |
+| Refunded at ECPay, no refund transaction in WHMCS | The funding file contains a refund of the transaction (a negative transaction amount), but the invoice has no refund transaction in WHMCS. |
+
+- The Gateway Log entry contains the totals of the number of rows, transaction amount, refund amount, fees, transaction processing fee and funded amount, which can be used to check the amount credited to the ECPay account.
+- The funding reconciliation file has no CheckMacValue. Results are for review only; the module never credits, refunds or changes the status of transactions based on them.
+- The order number in the funding reconciliation file is matched against the merchant trade number first and against the ECPay trade number when no match is found. Transactions without a module record are treated as belonging to another system; they are included in the totals only and are not listed as discrepancies. Transactions that received a simulated payment notification are not listed as discrepancies either.
+- Each discrepancy is reported only once; the record is stored in `mod_ecpay_state` and kept for 60 days.
+- ECPay provides the data after 14:00 on the next bank business day following the funding date; a query made on a holiday returns no data. A date without data is queried again on each following day, and is recorded as "此日期沒有撥款資料" (no funding data for this date) only after data for a later date has been obtained on the same day.
+- A funding date can be queried for 14 days after it, and dates on which the cron did not run are reconciled within this period, dates not yet queried first. When the period has passed, the outcome is recorded in the Gateway Log: "此日期沒有撥款資料" (no funding data for this date) for a date that still has no data, "未能取得對帳檔，已超過可查詢的期間" (file not obtained, query period exceeded) for a date whose file could not be obtained, and "未及查詢，已超過可查詢的期間" (not queried in time, query period exceeded) for a date the cron did not reach.
+- When ECPay replies with a message instead of funding data (for example, when the server IP is not added under "系統介接設定"), the message is written to the Gateway Log once a day per distinct message; when "Notify administrators of reconciliation results" is checked, the same message is notified once. A short reply without a header row (at most two lines) is likewise treated as a message from ECPay. The date is queried again on the next day.
+- When the connection fails or the response is not a reconciliation file, the download is retried after about 30 minutes, at most 3 times on that day; when the file is still not obtained, that date is not tried again on that day, each remaining date is tried once on that day, and the dates are tried again daily from the next day until the query period has passed. "Funding reconciliation not completed" is sent when "Notify administrators of reconciliation results" is checked, at most once per Merchant ID per day.
+- Before a download, the Merchant ID and the date are registered in `mod_ecpay_state`, and the same file is not downloaded again within 10 minutes; the period is measured from the actual time of execution. When WHMCS cron runs overlap, at most one of them downloads, and a run that did not download handles the date on a later run.
+- When the file contains rows that cannot be parsed, those rows are excluded from the totals, the Gateway Log entry states their number, and the result is reported as "Funding reconciliation not completed" for manual review; the remaining rows are totalled and compared as usual.
+- The ECPay stage environment does not provide this file, so the reconciliation does not run in test mode. This feature is written from the ECPay documentation and has not been verified against actual responses of the production environment; see [Verification scope](#verification-scope).
+
 ## Admin overview page
 
-`ecpay_overview` is an addon module that consolidates information on the payment methods and e-invoices in the WHMCS admin area. The page only reads the tables and settings of the module and sends no requests to ECPay.
+`ecpay_overview` is an addon module that consolidates information on the payment methods and e-invoices in the WHMCS admin area. Apart from the key verification of the [setup wizard](#setup-wizard), the page sends no requests to ECPay; apart from marking events and discrepancies, sending a test message, the [notification URL test](#notification-url-test) and resending payment details on the [transactions](#transactions) tab, it only reads the tables and settings of the module, and the [monthly report](#monthly-report) also reads the WHMCS Transactions.
 
 Activate "ECPay Overview" under "System Settings → Addon Modules" and select the administrator roles allowed to view it under "Access Control"; the page is then opened from the "Addons" menu.
 
-| Section | Content |
-|---|---|
-| Transaction statistics | For each payment method, the credited count and amount and the expired unpaid count in the last 7, 30 or 90 days, together with the current count and amount awaiting payment and the count of refunds whose result is not yet confirmed. |
-| E-invoices | Shown when the [E-invoices](#e-invoices) addon module is activated. The number and amount of e-invoices issued and the number voided in the statistics period, together with the current Queued, Failed and Needs attention counts and the most recently queried number range stock. |
-| Active payment methods | For each payment method, the environment (live or test), the time of the last notification received, and the settings of scheduled query, administrator alert e-mails (payment issues, e-mail not sent, reconciliation results), daily reconciliation, payment deadline reminder and transaction record retention in months. |
-| Daily reconciliation | The date and result of the latest reconciliation for each Merchant ID. |
-| Recent events | The latest 20 events listed under [Administrator alerts](#administrator-alerts), stating whether the alert e-mail was sent. |
-| Recent discrepancies | The latest 20 discrepancies found by [daily reconciliation](#daily-reconciliation). |
+The page has nine tabs: "Overview", "Payment method", "Reconciliation" and "Issues" switch within the same page, while "Transactions", "Monthly report", "Setup wizard", "Settings list" and "Diagnostic report" are separate pages.
+
+| Tab | Section | Content |
+|---|---|---|
+| Overview | Transaction statistics | For each payment method, the credited count and amount and the expired unpaid count in the last 7, 30 or 90 days, together with the current count and amount awaiting payment and the count of refunds whose result is not yet confirmed. |
+| Overview | E-invoices | Shown when the [E-invoices](#e-invoices) addon module is activated. The number and amount of e-invoices issued and the number voided in the statistics period, together with the current Queued, Failed and Needs attention counts and the most recently queried number range stock. |
+| Payment method | Active payment methods | For each payment method, the environment (live or test), the time of the last notification received, and the settings of scheduled query, administrator alert e-mails (payment issues, e-mail not sent, reconciliation results), daily reconciliation, payment deadline e-mails (payment deadline reminder and expiry notice) and transaction record retention in months. |
+| Reconciliation | Daily reconciliation | The date and result of the latest reconciliation for each Merchant ID. |
+| Reconciliation | Credit card funding reconciliation | Shown after [credit card funding reconciliation](#credit-card-funding-reconciliation) has obtained funding data. The most recent funding date with funding data for each Merchant ID, with the number of rows, transaction amount, refund amount, fees and funded amount of that date. |
+| Issues | Recent issues | The latest 20 events listed under [Administrator alerts](#administrator-alerts), stating whether the alert e-mail was sent or the event was posted to the webhook. Each row can be marked as handled; handled events are listed separately under "Handled issues" and can be reopened. |
+| Reconciliation | Recent discrepancies | The latest 20 discrepancies found by [daily reconciliation](#daily-reconciliation) and [credit card funding reconciliation](#credit-card-funding-reconciliation). Each row can be marked as handled; handled discrepancies are listed separately under "Handled discrepancies" and can be reopened. |
 
 - Statistics come from `mod_ecpay_trades`; records deleted under [Transaction record retention](#transaction-record-retention) are not counted.
-- "Last notification received" is the time of the most recent notification of the payment method that passed verification and was processed, including payment notifications and payment details notifications. When clients have paid or obtained payment details but this column has not been updated for a long time, check the settings described in [Notification URL and firewall](#notification-url-and-firewall). The record is kept for 60 days and is shown as none received after that.
+- "Last notification received" is the time of the most recent notification of the payment method that passed verification and was processed, including payment notifications and payment details notifications. When clients have paid or obtained payment details but this column has not been updated for a long time, check the settings described in [Notification URL and firewall](#notification-url-and-firewall).
 - "Export transactions (CSV)" exports the transactions created or paid within the statistics period. The columns are MerchantTradeNo, TradeNo, Invoice ID, Payment method, Merchant ID, Amount, ECPay payment type, Status, Created at, Paid at and Payment deadline; at most 10,000 rows are exported. Times are in Taiwan time.
 - Records of events and discrepancies are kept for 60 days.
+- Events and discrepancies marked as handled no longer count towards the events and discrepancies in the [Dashboard summary](#dashboard-summary), the [daily digest e-mail](#daily-digest-e-mail) and the [diagnostic report](#diagnostic-report); the same event of the same transaction is not notified again, the same discrepancy is not reported again, and the record is still kept until the 60 days have passed. The Dashboard summary reflects the change once the WHMCS cache is refreshed. Marking and reopening are both recorded in the Activity Log.
+- When a "Webhook URL", a "Custom webhook URL" or Telegram is configured under Addon Modules, "Send test message" is shown on the "Overview" tab; see [Webhook notifications](#webhook-notifications).
+- The top of the "Overview" tab shows when the WHMCS cron last ran and the result of the last heartbeat; see [Cron stall detection](#cron-stall-detection). When custom webhook notifications are awaiting [retry](#retry-on-failure), their number and the time of the oldest one are shown as well. For the other five tabs, see [Transactions](#transactions), [Monthly report](#monthly-report), [Setup wizard](#setup-wizard), [Settings list](#settings-list) and [Diagnostic report](#diagnostic-report).
+- In the transaction statistics, a credited count, an awaiting-payment count, an expired-unpaid count or a refund-unconfirmed count above 0 links to the corresponding list on the "Transactions" tab.
+- The actions on the page can be restricted to specific Administrator Roles; see [Action permissions](#action-permissions).
+- While basic setup items remain to be completed, the top of the "Overview" tab shows a notice and an "Open setup wizard" link.
+- The `tab` parameter of the URL selects the tab to open (`gateways`, `statements`, `alerts`); after an event or a discrepancy is marked, the page returns to the same tab.
+- The pages of both addon modules use the existing components of the WHMCS admin theme (tabs, data tables, settings tables, message boxes and status labels) and load no additional style sheet or JavaScript; switching tabs is handled by the scripts already present in the WHMCS admin area.
+- For "Transaction search", see [Transaction search](#transaction-search).
 - The page and the export file do not contain the HashKey or HashIV.
 
 ### Dashboard summary
@@ -566,7 +742,8 @@ After "ECPay Overview" is activated, the WHMCS admin home page (Dashboard) gains
 | Credited today | The count and amount credited since midnight Taiwan time. |
 | Awaiting payment, Refund unconfirmed | The current count and amount of issued payment details that have not expired, and the count of refunds whose result is not yet confirmed. |
 | Last notification received | The time of the most recent verified ECPay notification across the payment methods. |
-| Events in the last 24 hours, Discrepancies in the last 24 hours | The number of events listed under [Administrator alerts](#administrator-alerts) (including those whose alert e-mail was not sent) and the number of discrepancies found by [daily reconciliation](#daily-reconciliation). |
+| Cron last run | The time the WHMCS cron last ran, shown in red when it has not run for more than 2 hours. See [Cron stall detection](#cron-stall-detection). |
+| Issues in the last 24 hours, Discrepancies in the last 24 hours | The number of events listed under [Administrator alerts](#administrator-alerts) (including those whose alert e-mail was not sent, excluding those marked as handled) and the number of discrepancies found by [daily reconciliation](#daily-reconciliation) and [credit card funding reconciliation](#credit-card-funding-reconciliation) (excluding those marked as handled). |
 | E-invoices | Shown when the [E-invoices](#e-invoices) addon module is configured. The number of e-invoices issued today and the Queued, Failed and Needs attention counts, each linked to the corresponding filter. |
 
 - The widget only reads the tables of the module and sends no requests to ECPay; WHMCS caches the data for 5 minutes.
@@ -580,13 +757,222 @@ The settings of "ECPay Overview" (Addon Modules → Configure) provide "Daily di
 |---|---|
 | Do not send | The default. |
 | Send daily | One e-mail per day. |
-| Send only when items need attention | Sent only when any of the following applies at the time of the check: a refund result is not yet confirmed, events or discrepancies occurred in the last 24 hours, or e-invoices are Failed or Needs attention. |
+| Send only when items need attention | Sent only when any of the following applies at the time of the check: a refund result is not yet confirmed, events or discrepancies not marked as handled occurred in the last 24 hours, or e-invoices are Failed or Needs attention. |
 
-- The content covers the count and amount credited in the last 24 hours, the current counts awaiting payment and of unconfirmed refunds, the time of the last notification received, the events and discrepancies of the last 24 hours (at most 10 of each are listed, including those whose alert e-mail was not sent), and the number of e-invoices issued together with the Queued, Failed and Needs attention counts.
+- The content covers the count and amount credited in the last 24 hours, the current counts awaiting payment and of unconfirmed refunds, the time of the last notification received, the events and discrepancies of the last 24 hours (at most 10 of each are listed, including those whose alert e-mail was not sent and excluding events marked as handled), and the number of e-invoices issued together with the Queued, Failed and Needs attention counts.
 - The check and the delivery take place once per day. A failed delivery is recorded in the Activity Log and is not retried on the same day.
 - "Send only when items need attention" is evaluated at the delivery hour; items that occur later on the same day are included in the digest of the next day.
 - This e-mail is independent of the immediate alerts in [List of e-mails](#list-of-e-mails), and the content may overlap.
 - The e-mail is triggered by the `AfterCronJob` hook in `modules/addons/ecpay_overview/hooks.php`; the addon module must be activated and the WHMCS system cron must run normally.
+- The digest can also be posted to Discord, Slack or Telegram; see [Webhook notifications](#webhook-notifications).
+
+### New version notice
+
+The settings of "ECPay Overview" provide "New version notice" (新版本提醒), which is off by default. When enabled, the WHMCS cron queries GitHub once a day for the latest release of this module (`https://api.github.com/repos/Kevin28576/whmcs-ecpay-gateway/releases/latest`); when that version is higher than the installed version, a notice with a link to the release page is shown at the top of the overview page.
+
+- The request is a GET without parameters and contains no site URL, Merchant ID or transaction data. GitHub can see the public IP of the server.
+- Only a notice is shown; no file is downloaded or installed. Updating follows the same steps as [Installation](#installation).
+- When the query fails, the previous result is kept and the query is retried the next day. No notice is shown when the server cannot connect to `api.github.com`.
+- The query is triggered by the `AfterCronJob` hook in `modules/addons/ecpay_overview/hooks.php`; the addon module must be activated and the WHMCS system cron must run normally.
+
+### Cron stall detection
+
+Scheduled query, payment deadline reminders, expiry notices, daily reconciliation, credit card funding reconciliation and all notifications are run by the WHMCS system cron; when the cron stalls, they all stop and no notification is produced. The module records the time of each cron run and shows it at the top of the overview page and in the [Dashboard summary](#dashboard-summary).
+
+- When the cron has not run for more than 2 hours, a notice is shown at the top of the overview page and the time is shown in red in the Dashboard summary. When no run has been recorded yet, "No record yet" is shown without a notice.
+- The time is recorded by the cron hook in `includes/hooks/ecpay.php`, which must be uploaded.
+- The notice is shown only when an admin page is opened; the module sends no e-mail or notification because of a stalled cron. To be alerted when the cron stalls, set a heartbeat URL.
+
+The settings of "ECPay Overview" also provide "Cron heartbeat URL" (排程心跳網址), which is empty by default. Once it is set, a GET request is sent to the URL after each run of the WHMCS cron, so that an external monitoring service can raise an alert when no request has arrived for some time.
+
+- The URL must start with `https://` in lower case and use a domain name, with a length of at most 400 characters; IP addresses, credentials, ports other than 443 and fragments (`#`) are not accepted. A URL in any other format is not requested, and a notice is shown at the top of the overview page.
+- Requests are at least 4 minutes apart. The request has no parameters and contains no site, merchant or transaction data; the monitoring service can see the public IP of the server.
+- The connection and response timeout is 5 seconds in total and redirects are not followed. A 2xx response is treated as success, and the result and time are shown on the overview page; a failed request is not retried and the next request is made on the next cron run.
+- The URL usually contains an identifier; it is stored in a password field and does not appear on pages, in records or in the diagnostic report.
+- The heartbeat is sent after the cron jobs of the module have finished, including when an individual job fails. The URL detects whether the cron runs and does not indicate that every job succeeded.
+- The overview addon module must be activated and `includes/hooks/ecpay.php` must be uploaded.
+
+### Diagnostic report
+
+The "Diagnostic report" tab of the overview page generates a plain-text report to be attached when reporting a problem. The report is generated when the page is opened; it is not stored and is not sent to any host.
+
+| Section | Content |
+|---|---|
+| Environment | The versions of the module, PHP, WHMCS and the database, whether the required PHP extensions are loaded, and whether `includes/hooks/ecpay.php` exists. |
+| `[gateways]` | Each active payment method: whether test mode is on, whether the keys are set, whether the notification endpoint files are present, the switches of the optional features and alerts, and the number of distinct Merchant IDs in use. |
+| `[overview addon]`, `[invoice addon]` | The state of each setting of the two addon modules. The webhook URL, Telegram and the heartbeat URL are shown only as not set, set or malformed; the custom webhook additionally states whether requests are signed. |
+| `[state]` | The time of the last cron run, the heartbeat result, the time of the last notification received, the numbers of hosts checked and unreachable in the latest [outbound connection check](#outbound-connection-check), and the recent numbers of issues, discrepancies and webhook messages. |
+| `[tables]` | The number of rows in each table of the module and the number per status; a table that does not exist is shown as `missing`. |
+| `[schema]` | The structure of each table of the module: whether all columns are present; on MySQL or MariaDB, also whether all indexes are present and the collation of the table. Missing columns and indexes are listed by name. |
+
+- The report contains no Merchant ID, HashKey, HashIV, webhook URL, custom webhook URL or signing secret, Bot Token, Chat ID, notification URL, IP address, trade number, file path or client data.
+- `[schema]` compares the names of columns and indexes, not column types or lengths; indexes that cannot be read are shown as `unknown`. When the collation of `mod_ecpay_trades` or `mod_ecpay_state` is not `utf8mb4_bin`, the expected value is noted after the collation; trade numbers must be compared case-sensitively. The report is for inspection only and does not alter the tables.
+- The report is in English regardless of the admin language setting.
+- The page can be opened only by administrators who can use the overview addon module.
+
+### Settings list
+
+The "Settings list" tab of the overview page lists the current settings of each module for comparison between two sites, for example to confirm that the settings of the production site match those of the test site once acceptance testing is complete.
+
+| Item | Content |
+|---|---|
+| Scope | Each active payment method, the overview addon module, and the e-invoice addon module when it is active. For payment methods, "Show on Order Form" under Payment Gateways and whether "Convert To For Processing" is set are listed as well. |
+| Settings not included | Merchant ID, HashKey, HashIV, the merchant check code, the admin language and the environment check. |
+| Listed only as filled in or not | Password fields (Webhook URL, custom webhook URL and signing secret, Telegram Bot Token, cron heartbeat URL), the notification URL, the notification source IPs, the Telegram Chat ID and "Convert To For Processing". When both sites have such a setting filled in with different content, it is not listed as a difference. |
+| Other settings | Switches are listed as `on` or `off`; dropdowns are listed by the code or position of the option, regardless of the admin language; text fields are listed with their content (up to 300 characters), or with the default value when left empty, and are compared literally. |
+
+- To compare, copy the list on one site, paste it into the same page on the other site and select "Compare". The page lists the settings that differ between the two sites and the modules that are active on only one of them.
+- The comparison only reads the settings and changes none of them; the pasted content is not stored and is not sent to any host.
+- Settings that are expected to differ between the two sites, such as "Test mode", are listed as well; whether a difference is expected is left to the administrator. Merchant IDs and keys are not part of the list and must be checked separately.
+- The pasted content is limited to 64 KB. When the two sites run different module versions, a notice is shown, as the available settings may differ.
+- The list contains the content of text fields, such as the item name, the trade number prefix and the custom field names of the e-invoice module; it should be checked before being passed to others.
+- The page can be opened only by administrators who can use the overview addon module; the comparison form carries a verification token bound to the administrator session.
+
+### Setup wizard
+
+The "Setup wizard" tab of the overview page lists the seven steps from installation to go-live in order, each with the current check results and the action to take. The wizard only checks the current state and changes no settings; the settings are still entered on the Payment Gateways and Addon Modules pages of WHMCS, after which "Check again" in the wizard refreshes the results.
+
+| Step | Checks |
+|---|---|
+| 1. Files and environment | The PHP extensions (cURL, OpenSSL, mbstring, JSON), whether `includes/hooks/ecpay.php` and the notification endpoint files of each payment method have been uploaded, the state of the transaction table, and the result of the latest [outbound connection check](#outbound-connection-check). |
+| 2. Activate payment methods | The ECPay payment methods that are active. |
+| 3. Merchant ID and keys | Whether the Merchant ID and keys have been entered for each payment method, and the result of [key verification](#key-verification); payment methods in test mode are listed separately. |
+| 4. ECPay notifications | Whether the notification URL has a format with which orders can be created (a domain name without a port), whether each payment method has received a notification from ECPay, and the result of the latest [notification URL test](#notification-url-test). |
+| 5. Cron | When the WHMCS cron last ran, and the setting and last result of the [cron heartbeat URL](#cron-stall-detection). |
+| 6. Optional features | Whether scheduled query, admin notification e-mails, daily reconciliation, credit card funding reconciliation, payment deadline reminders, expiry notices, Webhook and Telegram notifications, payment notifications, the daily digest e-mail, the monthly report e-mail, the new version notice and e-invoices are enabled. |
+| 7. Go-live check | A summary of the items of steps 1 to 5 that remain, and the payment methods and e-invoices still in test mode. |
+
+- Each item is marked "Done", "Needs attention", "To confirm" or "Note". "Needs attention" marks items that must be completed before go-live; "To confirm" marks items the module cannot determine, such as when no notification has been received yet; the items of step 6 are all optional and are never marked as needing attention.
+- While steps 1 to 5 contain items marked "Needs attention", the top of the overview page shows a notice and an "Open setup wizard" link; once all are completed the notice is no longer shown, and the wizard remains available through the "Setup wizard" tab.
+- When the wizard is opened and no verification result exists for a set of production keys, the module verifies the keys by querying ECPay for an order that does not exist, for at most 3 sets of keys each time the wizard is opened; results are kept for the same period as in [key verification](#key-verification). The overview page itself performs no verification.
+- The notification URL in step 4 is assessed from its format, in the same way as when an order is created: a URL that specifies a port, has an invalid format, or points to a local or internal address is listed as "Needs attention", and any other IP address as "To confirm". Whether notifications arrive is determined from the record of received notifications; before any transaction exists, the [notification URL test](#notification-url-test) can be run first. For the firewall, WAF and CDN settings, see [Notification URL and firewall](#notification-url-and-firewall).
+- The page does not show Merchant IDs, keys, the Webhook URL or the heartbeat URL.
+- When [action permissions](#action-permissions) are set and the role of the current administrator is not on the list, the wizard shows a view-only notice at the top step 1 does not show the "Check outbound connections" button and step 4 does not show the "Test notification URLs" button; a role name on the list that does not exist is likewise reported at the top.
+- The page can be opened only by administrators who can use the overview addon module.
+
+### Notification URL test
+
+The "Test notification URLs" button in step 4 of the setup wizard sends one test request from the server to each notification endpoint of the active payment methods, to confirm that the endpoint can be reached and that the module answers. It is intended for use before go-live, when no transaction exists yet, to find problems such as notification endpoint files that were not uploaded, a URL that is redirected, or a response replaced by a login page or a maintenance page.
+
+| Result | Meaning |
+|---|---|
+| Responded as expected | The endpoint replied `0|Bad Request`, which shows that the request was handled by the notification endpoint of the module. |
+| Redirect | The endpoint replied with HTTP 3xx. ECPay notifications do not follow redirects; the notification URL must be the final URL. |
+| Other HTTP status | For example 403, 404 or 500. Check that the notification endpoint files are uploaded, and the rules of the web server, firewall or WAF. |
+| Other reply from the endpoint | The reply is another rejection message of the module, for example when the payment method is not activated. |
+| Response is not the reply of the module | The response may have been replaced by a login page, a maintenance page or a challenge page of a protection service. |
+| Connection failed or timed out | The server cannot connect to the URL. Some hosts do not allow connections back to themselves; this result does not mean that ECPay cannot connect. |
+| Not tested | The notification URL uses http or has an invalid format, or the time limit of the test was reached. |
+
+- The request is a POST with the single field `ecpay-probe=1`. The field name does not match the format of ECPay notifications, so the endpoint replies `0|Bad Request` while parsing: no CheckMacValue is verified, no transaction or invoice is looked up or changed, and nothing is written to the Gateway Log.
+- The test connects from the server to its own notification URLs; the request does not pass through ECPay and does not come from an ECPay IP address. **It cannot verify firewall, WAF or CDN rules that restrict external sources only**; whether notifications arrive is still determined from the record of received notifications after a real transaction.
+- Only HTTPS notification URLs are tested, and redirects are not followed. Endpoints with the same URL are tested once; when a host cannot be reached, the remaining endpoints on that host are not tried.
+- The connection timeout for each endpoint is 3 seconds, and 5 seconds in total for connection and response; once a test has run for more than 20 seconds, the remaining endpoints are listed as not tested. The test can be run at most once every 30 seconds.
+- The result is shown at the top of the page, listing each endpoint that did not respond as expected with the reason. The number of endpoints and the number that did not respond as expected in the latest test are recorded in `mod_ecpay_state`, shown in step 4, and recorded in the Activity Log. An endpoint that did not respond as expected is marked "To confirm" and does not count towards the remaining basic setup items. The test must be run again after the notification URL changes.
+- The form of the button is sent by POST and carries a verification token bound to the administrator session together with the WHMCS form token.
+
+### Outbound connection check
+
+The "Check outbound connections" button in step 1 of the setup wizard sends one request from the server to each ECPay host the module connects to, confirming that DNS resolution, outbound HTTPS (443) connections and TLS certificate verification all pass. It helps to find problems such as a server firewall that blocks outbound connections or an outdated CA certificate bundle, which prevent order queries, refunds, reconciliation file downloads and e-invoice requests from reaching ECPay.
+
+| Host | Purpose | Included when |
+|---|---|---|
+| `payment.ecpay.com.tw` | Order queries, key verification and refunds | Any payment method is active. |
+| `vendor.ecpay.com.tw` | Reconciliation file download | Daily reconciliation or credit card funding reconciliation is enabled. |
+| `ecpayment.ecpay.com.tw` | Convenience store barcode | "Convenience store barcode on the invoice page" is checked for convenience store code. |
+| `einvoice.ecpay.com.tw` | E-invoices | The e-invoice addon module is activated and its Merchant ID and keys are filled in. |
+
+- Payment methods and e-invoices in test mode check the corresponding test hosts (`payment-stage`, `vendor-stage`, `ecpayment-stage`, `einvoice-stage`).
+- The request is a HEAD request without a Merchant ID, keys or transaction data; the targets are fixed to the hosts above and cannot be customised. Any HTTP response counts as reachable; the status code and content are not checked.
+- The check does not verify the keys or the connection from ECPay back to the notification URLs; see [Key verification](#key-verification) and [Notification URL test](#notification-url-test) for those.
+- An unreachable host is reported by cause: the host name cannot be resolved, the connection cannot be established, the connection timed out, or the TLS handshake or certificate verification failed.
+- The connection timeout for each host is 3 seconds and the total for connection and response is 5 seconds; once the whole check exceeds 20 seconds, the remaining hosts are listed as not checked and the check is reported as incomplete. The check can run at most once every 30 seconds.
+- The result is shown at the top of the page; the numbers of hosts checked and unreachable in the latest check are recorded in `mod_ecpay_state`, shown in step 1 and in the [diagnostic report](#diagnostic-report), and recorded in the Activity Log. An unreachable host is listed as "To confirm" and is not counted among the items of the basic setup that need attention. The check must be run again after the hosts the module connects to change.
+- The form of the button is sent by POST and carries a verification token bound to the administrator session together with the WHMCS form token; when [action permissions](#action-permissions) are set, only the listed roles can run it.
+- The server also connects to Discord, Slack, Telegram, the custom webhook, the heartbeat URL and GitHub (new version notice); these are outside the scope of the check.
+
+### Transaction search
+
+"Transaction search" on the overview page looks up the transaction records of the module by MerchantTradeNo, TradeNo or WHMCS invoice ID. It is intended for cases where a client reports a payment while the invoice remains unpaid, to locate the transaction and invoice from the number the client provides.
+
+- The number must match exactly and is case-sensitive; partial matches are not supported. An invoice ID may be prefixed with `#`. Input is limited to letters and digits, up to 20 characters.
+- The results list the MerchantTradeNo, the TradeNo, the invoice ID with the status of that invoice in WHMCS, the payment method, the amount, the transaction status, and the creation time with the payment time or payment deadline, ordered from the most recently created, up to 20 entries.
+- The invoice ID links to the WHMCS invoice page; querying ECPay for a single order, resending payment details and refunds are performed on that page, see [Transaction records on the admin invoice page](#transaction-records-on-the-admin-invoice-page).
+- The search covers `mod_ecpay_trades`; records already deleted under [Transaction record retention](#transaction-record-retention) are not included.
+- The search only reads the table and sends no requests to ECPay.
+
+### Transactions
+
+The "Transactions" tab of the overview page lists the transaction records of the module by status, payment method and period. It is used to review orders that have not been paid yet and to export transactions by criteria.
+
+| Status | Transactions listed | Order |
+|---|---|---|
+| All | Transactions created or paid within the period. | Most recently created first |
+| Awaiting payment | ATM, convenience store code and convenience store barcode transactions with payment details issued that have not expired. Not limited by the period. | Earliest payment deadline first |
+| Expired unpaid | Unpaid transactions whose payment deadline falls within the period and has passed. | Most recent payment deadline first |
+| Credited | Transactions paid within the period. | Most recently paid first |
+| Crediting in progress | Transactions for which a payment notification was received and crediting has not completed. Not limited by the period. | Most recently updated first |
+| Refund unconfirmed | Transactions whose refund result is not yet confirmed. Not limited by the period. | Most recently updated first |
+
+- The period is the last 7, 30, 90 or 365 days, 30 days by default; the payment method is all or a single payment method.
+- Each page lists 50 transactions. Each row shows the MerchantTradeNo, the TradeNo, the invoice ID with the status of that invoice in WHMCS, the payment method, the amount, the transaction status, and the creation time with the payment time or payment deadline. Times are in Taiwan time.
+- In the "Awaiting payment" list, a transaction whose payment deadline is within 24 hours is marked "Expires within 24 hours".
+- ATM, convenience store code and convenience store barcode transactions with issued payment details that have not expired, on an invoice that is Unpaid, offer "Resend payment details" on each row, which e-mails the payment details of the transaction to the client of the invoice once more. The conditions, the content of the e-mail and the records are the same as for the resend of the [transaction records on the admin invoice page](#transaction-records-on-the-admin-invoice-page), and "E-mail payment details after they are issued" does not need to be enabled; a sent e-mail is also recorded in the Activity Log.
+- The payment details of a transaction are not sent again within 5 minutes, and this interval is shared with the resend on the admin invoice page. Resending is performed one transaction at a time, with no bulk action; after submission the page returns to the same filter and page number.
+- No resend is offered in the following cases: the payment method is not active or has no keys; test mode without "Allow crediting in test mode" checked; the payment details are no longer in the transaction record. Nothing is sent when, at submission, the invoice is no longer Unpaid, the unpaid amount differs from the amount when the payment details were issued, or the client has obtained new payment details.
+- The invoice ID links to the WHMCS invoice page; querying ECPay for a single order and refunds are performed on that page, see [Transaction records on the admin invoice page](#transaction-records-on-the-admin-invoice-page).
+- "Export filtered transactions (CSV)" exports all transactions matching the current filter, not only the current page, with the same columns as the export on the "Overview" tab, up to 10,000 rows.
+- The list covers `mod_ecpay_trades`; records already deleted under [Transaction record retention](#transaction-record-retention) are not included.
+- Apart from resending payment details, the tab only reads the table; it sends no requests to ECPay. The `status`, `gateway`, `days` and `page` parameters of the URL correspond to the filter and the page number; a value that is not a known one is replaced by the default.
+
+### Monthly report
+
+The "Monthly report" tab of the overview page summarizes credited payments, refunds and credit card funding by month, for checking against the accounting records at month end. The report period is the last 6, 12 or 24 months, 6 months by default; months follow Taiwan time and the current month runs from its first day to now.
+
+| Section | Content | Source |
+|---|---|---|
+| Credited payments and refunds | The credited count and amount and the refund count and amount of each payment method in each month, with a monthly subtotal. | Credited payments come from `mod_ecpay_trades`; refunds come from the WHMCS Transactions. |
+| Credit card funding | The funding days, rows, transaction amount, refund amount, fees and funded amount of each Merchant ID in each month. | The funding data obtained daily by [Credit card funding reconciliation](#credit-card-funding-reconciliation). |
+
+- "Credited" is counted by payment time, in the New Taiwan dollar amount collected by ECPay; for a foreign currency invoice it is the converted New Taiwan dollar amount. Transactions of the public ECPay test merchants are not counted.
+- "Refunds" are the WHMCS Transactions of this module's payment methods with an Amount Out above 0, counted by transaction date, in the currency of the invoice; when one month has several currencies they are listed separately. Refund transactions added manually in WHMCS are counted as well; a refund made in the ECPay merchant back office and not recorded in WHMCS is not.
+- When a payment method has "Transaction record retention (months)" set, records older than that period have been deleted and the credited counts and amounts of earlier months are incomplete; a notice is shown at the top of the page. Refunds are not affected by this setting.
+- "Credit card funding" accumulates from the time credit card funding reconciliation is enabled; earlier months have no data, and the section is not shown while no data has been accumulated. Months follow the funding date and fees include the transaction processing fee. The accumulated data is kept for 800 days.
+- Credited payments are counted by payment time and funding by funding date, so the months do not necessarily match: a transaction paid at the end of a month and funded in the next month appears in different months.
+- "Export credited payments and refunds (CSV)" has one row per month, payment method and refund currency, without subtotals; "Export credit card funding (CSV)" has one row per month and Merchant ID. Amounts carry no currency symbol.
+- The tab only reads tables and sends no requests to ECPay.
+
+#### Monthly delivery
+
+The settings of "ECPay Overview" (Addon Modules → Configure) provide "Monthly report e-mail" (月結報表信) and "Webhook: monthly report" (Webhook：月結報表); neither is sent by default. When enabled, on the first WHMCS cron run after the "Digest delivery hour" (摘要的寄送時刻; 0 to 23, Taiwan time; the default is 8) from the 1st to the 7th of each month, the report for the previous month is sent once.
+
+| Setting | Delivery |
+|---|---|
+| Monthly report e-mail (月結報表信) | Sent through the `SendAdminEmail` API to the administrators who receive system notifications. |
+| Webhook: monthly report (Webhook：月結報表) | Posted to the configured Discord, Slack, Telegram and custom webhook targets; see [Webhook notifications](#webhook-notifications). |
+
+- The content is the number and amount of credited payments and of refunds for each payment method in the previous month, with totals; when accumulated credit card funding data exists, it also lists the number of funding days and rows, the transaction amount, the refund amount, the fees and the funded amount. The figures are calculated as on the monthly report tab, where the details of each month and the exports remain available.
+- The two settings are independent and either can be enabled alone; when both are enabled they are sent in the same cron run. The report for a month is sent only once: when the other setting is enabled after it has been sent, the report for that month is not sent again.
+- When the cron does not run from the 1st to the 7th, or the setting is enabled after the 7th, the report for that month is not sent later.
+- A failed delivery is recorded in the Activity Log and not retried for that month; for the custom webhook, [Retry on failure](#retry-on-failure) applies when it is enabled.
+- The content is always in Traditional Chinese and contains no keys, buyer details or trade numbers; when credit card funding covers several Merchant IDs, each row states its Merchant ID.
+- It is triggered by the `AfterCronJob` hook in `modules/addons/ecpay_overview/hooks.php`; this addon module must be activated and the WHMCS system cron must be running.
+
+### Action permissions
+
+The settings of both addon modules provide "Administrator Roles allowed to perform actions" (可執行操作的 Administrator Role). Once Administrator Role names are entered, only these roles may perform the actions on the pages of that module; other roles can only view. When left blank, there is no restriction.
+
+| Module | Restricted actions |
+|---|---|
+| ECPay Overview | Marking events and discrepancies as handled or reopening them, sending a test message, testing the notification URL, checking outbound connections, "Resend payment details" on the [transactions](#transactions) tab, and "Query ECPay" and "Resend payment details" of the [transaction records on the admin invoice page](#transaction-records-on-the-admin-invoice-page). |
+| ECPay E-Invoice | All actions on the admin page: issuing, voiding, allowances, void and reissue, resending notifications, querying, batch actions, and setting the issuing method of a client. |
+
+- Role names are those listed under "System Settings → Administrator Roles", separated by commas and not case-sensitive, up to 20 names.
+- For a role not on the list, the pages show no action buttons, and the overview page (including the "Transactions" tab and the setup wizard) and the e-invoice page show a view-only notice at the top. A request submitted directly is not performed either.
+- When the list contains a name that is not an existing role, a notice is shown at the top of the page. When the list is set and the role of the current administrator cannot be determined, actions are not allowed.
+- The settings of the two modules are independent. The transaction records on the admin invoice page follow the setting of the overview module; while the overview module is not activated, there is no restriction.
+- This setting does not affect whether a page can be opened, viewed or exported, which is decided by the WHMCS "Access Control". Refunds from the admin area are decided by the WHMCS Administrator Role permissions and are not restricted by this setting. The comparison of the settings list is read-only and not restricted.
+- Changing the settings of an addon module is controlled by the WHMCS "Configure Addon Modules" permission; an administrator with that permission can modify this list.
 
 ## E-invoices
 
@@ -613,7 +999,7 @@ Automatic issuing requires the WHMCS system cron to run normally.
 | Test mode (測試模式) | Uses the ECPay test environment and ECPay's public test merchant instead of the entered Merchant ID and keys. E-invoices issued in the test environment are not uploaded to the Ministry of Finance. |
 | Admin language (後台語言) | Traditional Chinese or English; the default is Traditional Chinese. See [Admin language](#admin-language). |
 | Issue automatically after payment (付款後自動開立) | Paid invoices are queued and issued by the WHMCS cron. When unchecked, e-invoices can only be issued manually on the admin page. |
-| Days to delay issuing after payment (付款後延遲開立天數) | 0 to 30; the default is 0. The number of days after payment on which automatically issued e-invoices are issued; when the invoice has been refunded or cancelled by the due date, the e-invoice is not issued. Manual issuing on the admin page is not affected by this setting. |
+| Days to delay issuing after payment (付款後延遲開立天數) | 0 to 30; the default is 0. The number of days after payment on which automatically issued e-invoices are issued; when the invoice has been refunded or cancelled by the time the delay ends, no e-invoice is issued. Manual issuing on the admin page is not affected by this setting. |
 | Tax type (課稅類別) | Taxable, Zero-rated, Tax-exempt, or Determined by WHMCS tax. Amounts are always sent as tax-inclusive amounts, and the tax of taxable e-invoices is calculated by ECPay. See [Tax type](#tax-type). |
 | Tax type for untaxed items (未課稅項目的課稅類別) | When the tax type is "Determined by WHMCS tax", untaxed items are issued as Zero-rated (the default) or Tax-exempt. |
 | Mixed tax e-invoices (混合稅率發票) | Issues a mixed tax e-invoice when one invoice contains both taxable and untaxed items. A prior application to ECPay is required. |
@@ -628,14 +1014,15 @@ Automatic issuing requires the WHMCS system cron to run normally.
 | Verify mobile barcodes and donation codes before issuing (開立前驗證手機條碼與捐贈碼) | "Do not verify", "Use the ECPay carrier when not found" or "Mark as Failed when not found". See [Buyer details](#buyer-details). |
 | Process e-invoices automatically after refunds (退款後自動處理發票) | "Do not process automatically" (the default), "Void when possible; otherwise issue an allowance" or "Always issue an allowance". See [E-invoices after a refund](#e-invoices-after-a-refund). |
 | Automatic allowance method (自動折讓的方式) | Automatic allowances after a refund use Paper allowance (the default) or Online allowance. |
-| Record the e-invoice number in the invoice notes (於帳單備註記錄發票號碼) | After issuing, adds the e-invoice number to the Notes of the invoice. |
+| Record the e-invoice number in the invoice notes (於帳單備註記錄發票號碼) | After issuing, adds the e-invoice number to the Notes of the invoice; after the e-invoice is voided, "（已作廢）" (voided) is appended to that number. When the Notes already contain the e-invoice number, the mark is still appended on voiding after this setting is turned off. |
 | Notify administrators when issuing fails (開立失敗時通知管理員) | Off by default. An e-mail is sent when an e-invoice is marked as Failed. When unchecked, it is only listed under "Failed" and recorded in the Activity Log. |
 | Notify administrators when a refund cannot be processed automatically (退款後未能自動處理時通知管理員) | Off by default. An e-mail is sent when "Process e-invoices automatically after refunds" is enabled and an e-invoice cannot be voided or given an allowance automatically. When unchecked, it is only listed under "Needs attention" and recorded in the Activity Log. See [E-invoices after a refund](#e-invoices-after-a-refund). |
 | Notify administrators when number ranges run low (字軌不足時通知管理員) | Off by default. An e-mail is sent when the number range stock is below the threshold, or when no number range exists for the next period at the end of a period, once per period for each case. When unchecked, only the admin page shows a notice. See [Number range stock](#number-range-stock). |
 | Low number range threshold (字軌存量提醒門檻) | Optional. See [Number range stock](#number-range-stock). |
 | Show e-invoices in the client area (於客戶中心顯示發票) | See [Client area](#client-area). |
 | Notification URL (通知網址) | Optional. The URL used for buyer consent notifications of [online allowances](#online-allowance); the WHMCS System URL is used when blank. Enter it when WHMCS is behind a reverse proxy and the System URL differs from the public URL. |
-| Custom number prefix (自訂編號前綴) | The prefix of the custom number (RelateNumber) sent to ECPay; the default is `WH`. Set different prefixes when several WHMCS installations share one Merchant ID. |
+| RelateNumber prefix (自訂編號前綴) | The prefix of the RelateNumber sent to ECPay; the default is `WH`. Set different prefixes when several WHMCS installations share one Merchant ID. |
+| Administrator Roles allowed to perform actions (可執行操作的 Administrator Role) | Optional. When set, only these roles may perform the actions on the admin page; other roles can only view. See [Action permissions](#action-permissions). |
 
 ### Buyer details
 
@@ -679,16 +1066,16 @@ Other points:
 
 - According to the ECPay documentation, mixed tax is limited to two combinations, taxable with tax-exempt or taxable with zero-rated, and requires a prior application to ECPay.
 - The zero tax rate reason is sent only with e-invoices that contain zero-rated items. ECPay does not issue an e-invoice that carries a zero tax rate reason when its tax types do not include zero-rated.
-- An allowance on a mixed tax e-invoice requires the tax type of the allowance to be selected, and the allowance balance is calculated separately for each tax type.
+- An allowance on a mixed tax e-invoice requires the tax type of the allowance to be selected, and the remaining allowance amount is calculated separately for each tax type.
 - The list, the detail page and the export file show the tax type of the e-invoice; for mixed tax e-invoices, the amount of each tax type is shown as well.
 - The conditions for each tax type, the zero tax rate reason and the customs clearance method are determined under the Business Tax Act; confirm them with an accountant before activation.
 
 ### Amounts and items
 
-- The e-invoice amount is the invoice Total rounded to the nearest integer, that is, the amount actually charged after applied credit (Credit) is deducted. Invoices with an amount of 0 are not issued, for example invoices paid in full with credit.
-- A foreign-currency invoice is issued only when it was collected in TWD through the conversion of this module (see [Foreign-currency invoices](#foreign-currency-invoices)) and the invoice-currency amounts collected add up to the invoice Total. The e-invoice amount is the TWD amount actually charged, and the items are converted proportionally. Foreign-currency invoices collected by other means are not queued.
+- The e-invoice amount is the invoice Total rounded to the nearest integer, that is, the amount actually charged after applied credit (Credit) is deducted. No e-invoice is issued for an invoice with an amount of 0, for example an invoice paid in full with credit.
+- An e-invoice is issued for a foreign-currency invoice only when the invoice was collected in TWD through the conversion of this module (see [Foreign-currency invoices](#foreign-currency-invoices)) and the invoice-currency amounts collected add up to the invoice Total. The e-invoice amount is the TWD amount actually charged, and the items are converted proportionally. Foreign-currency invoices collected by other means are not queued.
 - When a foreign-currency invoice is refunded, the refunded amount is converted to TWD by the ratio of the e-invoice amount to the invoice amount and used for the notice described in [E-invoices after a refund](#e-invoices-after-a-refund).
-- Add Funds invoices are issued as well after payment.
+- E-invoices are also issued for Add Funds invoices after payment.
 - When items are listed individually, taxable items priced exclusive of tax are converted to tax-inclusive amounts, discounts are listed as items with negative amounts, and the rounding difference between the item total and the e-invoice amount is added to the item with the largest amount.
 - Items are always combined into a single item in the following cases: the invoice has credit applied; the invoice has no item with a non-zero amount; the difference between the item total and the e-invoice amount exceeds a rounding difference; there are more than 999 items.
 - Line breaks and control characters are removed from item names, and item names are truncated to 100 characters.
@@ -699,8 +1086,8 @@ Other points:
 2. Each WHMCS cron run (`AfterCronJob` hook) processes the Queued records that are due, at most 20 per run.
 3. After issuing succeeds, the e-invoice number, issue time and random code are recorded.
 
-- An invoice has only one Queued or Issued record at a time. It can be issued again only after the e-invoice is voided or issuing has failed.
-- The custom number (RelateNumber) is fixed when the record is created and reused on retries. Before a retry, the module [queries the e-invoice](https://developers.ecpay.com.tw/7923/) at ECPay by RelateNumber; when the e-invoice is already issued, it is recorded and not issued again.
+- An invoice has only one Queued or Issued record at a time. An e-invoice can be issued for the invoice again only after the e-invoice is voided or issuing has failed.
+- The RelateNumber is fixed when the record is created and reused on retries. Before a retry, the module [queries the e-invoice](https://developers.ecpay.com.tw/7923/) at ECPay by RelateNumber; when the e-invoice is already issued, it is recorded and not issued again.
 - When the connection fails, ECPay has no usable number range or requests are rate limited, the record stays Queued and is retried at intervals of 5 minutes, 15 minutes, 1 hour, 6 hours and 24 hours; when the 6th attempt still fails, the record is marked as Failed.
 - When the buyer details are invalid or ECPay replies with another error, the record is marked as Failed directly, and the reason is shown on the admin page.
 - The invoice must be Paid when the e-invoice is issued. When the invoice has been refunded or cancelled after queuing, the e-invoice is not issued.
@@ -731,8 +1118,8 @@ The admin page lists the e-invoice records, which can be filtered by status or s
 - When an e-invoice has an allowance that is not voided or is awaiting buyer consent, the allowance must be voided or cancelled before the e-invoice can be voided or voided and reissued.
 - According to the ECPay documentation, e-invoices of the previous period cannot be voided after the 13th of each odd-numbered month; issue an allowance instead.
 - For void and reissue, the invoice must be Paid and the items are limited to 200. After void and reissue, the e-invoice can be voided or given an online allowance only once ECPay has updated its upload status.
-- The allowance form carries the allowance balance at the time the page was rendered; when the balance has changed (for example, the same form is submitted again after a reload), nothing is sent, which prevents a duplicate allowance.
-- "Query ECPay" compares the allowance balance reported by ECPay with the record of the module and notes a difference in the result.
+- The allowance form carries the remaining allowance amount at the time the page was rendered; when the amount has changed (for example, the same form is submitted again after a reload), nothing is sent, which prevents a duplicate allowance.
+- "Query ECPay" compares the remaining allowance amount reported by ECPay with the record of the module and notes a difference in the result.
 - Only e-invoices marked for printing when issued can be printed, that is, e-invoices with a tax ID whose client has an address. ECPay does not provide printing for e-invoices stored in a carrier or donated.
 - The ECPay test environment does not send notice e-mails.
 - The columns of the export file are invoice ID, e-invoice number, issue time, amount, tax type, allowance amount, buyer, status, Merchant ID, RelateNumber and note; at most 5,000 rows are exported, without the random code. The file is UTF-8 with a byte order mark and opens directly in Excel; content beginning with `=`, `+`, `-` or `@` is prefixed with a single quote so that spreadsheets do not treat it as a formula.
@@ -758,11 +1145,11 @@ The allowance form on the detail page is prefilled with the refunded amount not 
 | Void when possible; otherwise issue an allowance | The e-invoice is voided when the refund is in full, the e-invoice has no allowances and it is still within the voiding period; in all other cases an allowance is issued for the refunded amount not yet covered by an allowance. When ECPay does not accept the void, an allowance is issued instead. |
 | Always issue an allowance | An allowance is issued for the refunded amount not yet covered by an allowance. |
 
-- The voiding period ends at midnight (Taiwan time) on the 13th of the period that follows the period of the e-invoice; for example, e-invoices of November and December are no longer voided automatically from 13 January of the following year.
+- The voiding period ends at 00:00 (Taiwan time) on the 13th day of the first month of the period that follows the period of the e-invoice; for example, e-invoices of November and December are no longer voided automatically from 13 January of the following year.
 - The allowance reason is "帳單退款" (invoice refund), and the item name is the "Name of the single item" setting. The allowance method follows "Automatic allowance method": after a paper allowance is issued, the allowance note must still be signed by the buyer and kept on file; an [online allowance](#online-allowance) takes effect only after the buyer consents.
 - Only refunds in the WHMCS transaction records are processed. An invoice that is cancelled or deleted without a refund transaction is not processed and stays under "Needs attention".
 - When the refunded amount is higher than the e-invoice amount, the e-invoice amount is the limit. Refunds of foreign-currency invoices are converted to TWD by the ratio of the e-invoice amount to the invoice-currency amount.
-- A mixed tax e-invoice is processed only when the refunded amount equals the entire allowance balance, with a separate allowance for the balance of each tax type; for a partial refund the tax type cannot be determined, so it is not processed automatically.
+- A mixed tax e-invoice is processed only when the refunded amount equals the entire remaining allowance amount, with a separate allowance for the remaining amount of each tax type; for a partial refund the tax type cannot be determined, so it is not processed automatically.
 - Each refunded amount is processed once. When the request definitely did not reach ECPay, or ECPay replies that requests are too frequent, processing is tried again on the next cron run. When ECPay does not accept the request, or no response is received after it is sent (result unknown), it is not retried: the reason is recorded in the note of the record, the record is listed under "Needs attention", and an e-mail is also sent when "Notify administrators when a refund cannot be processed automatically" is checked. When the invoice later has a new refund, the entire amount not yet covered by allowances is processed again.
 - The module does not connect to ECPay at the moment of the refund. Refunds from the WHMCS admin area, and refund transactions added manually after a refund in the ECPay merchant portal, are both processed by the WHMCS cron.
 - Only e-invoices issued under the currently configured Merchant ID are processed.
@@ -779,7 +1166,7 @@ For an online allowance, ECPay e-mails the buyer, and the allowance takes effect
 
 - The notification URL is the WHMCS System URL (or the "Notification URL" setting) followed by the path above. It must be reachable by ECPay and use HTTPS on port 443. When a firewall or WAF is in place, allow this path as described in [Notification URL and firewall](#notification-url-and-firewall).
 - When no notification is received, "Query ECPay" synchronizes the allowance status.
-- Allowances awaiting buyer consent are not listed in the allowance query of ECPay and are reflected only in the allowance balance. When no response is received from ECPay on submission, use "Query ECPay" first to confirm that the balance matches the record of the module before deciding whether to resubmit; when the buyer later consents and the module has no record of the allowance, the module adds the record from the allowance balance in the notification.
+- Allowances awaiting buyer consent are not listed in the allowance query of ECPay and are reflected only in the remaining allowance amount. When no response is received from ECPay on submission, use "Query ECPay" first to confirm that the amount matches the record of the module before deciding whether to resubmit; when the buyer later consents and the module has no record of the allowance, the module adds the record from the remaining allowance amount in the notification.
 - When ECPay rejects a cancellation, the module queries ECPay: when the buyer has consented, the record is updated to Issued; when ECPay no longer holds the allowance, the record is updated to Cancelled.
 - The client must have an e-mail address.
 - The ECPay test environment does not send consent notices, so the buyer consent flow cannot be completed in the test environment.
@@ -827,7 +1214,7 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 - When the tax ID is chosen and the client profile has an address, the e-invoice is marked for printing (`Print=1`).
 - When only this setting is checked and "Show e-invoices in the client area" is not, the page shows only the form; the page is still added to the Billing menu.
 - Administrators can set or clear the issuing method for a client on the e-invoice admin page, which also shows the buyer type that the next e-invoice of the client will use. The admin area checks the format only and does not query ECPay. Changes are recorded in the Activity Log, and the entry contains only the client ID and the kind of issuing method. After the issuing method is cleared, the client follows the rules in [Buyer details](#buyer-details) again.
-- When a client is deleted in WHMCS, the module deletes the stored issuing method of the client through the `PreDeleteClient` hook. Setting a client to Closed does not delete it.
+- When a client is deleted in WHMCS, the module deletes the stored issuing method of the client through the `PreDeleteClient` hook. Setting a client to Closed does not delete it. For the other data, see [Data when a client is deleted](#data-when-a-client-is-deleted).
 - After the setting is unchecked, saved choices remain in the table but are no longer applied.
 - The form text is shown in Traditional Chinese, Simplified Chinese, Japanese or English according to the language of the client.
 
@@ -840,10 +1227,11 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 - A notification must match the configured Merchant ID, and the order must have been created by the same payment method.
 - The invoice ID is taken from a field that is written when the order is created and protected by the CheckMacValue; it is not derived from the trade number.
 - The order form and the notifications use the same keys, and the form content is visible to the client; content that carries order-creation fields is not treated as a notification even when its CheckMacValue is correct.
-- Simulated payments (`SimulatePaid=1`) and test-mode notifications are not credited.
+- Simulated payment notifications (`SimulatePaid=1`) are not credited and mark only transactions of the same Merchant ID. Test-mode notifications are logged only and are credited only when "Allow crediting in test mode" is checked.
+- The test-mode keys are public, so anyone can produce a notification with a correct CheckMacValue. With "Allow crediting in test mode" checked, a payment or payment-details notification is processed only when all of the following hold; otherwise the reply is `0|Unknown Trade` and nothing is credited, stored or mailed: the module recorded the trade number when it generated the payment form, and the invoice ID, Merchant ID and amount all match the record; the invoice is currently assigned to the payment method that received the notification; and, while the transaction has not been credited, the invoice is Unpaid. Scheduled and admin queries likewise confirm the payment method assigned to the invoice before crediting in test mode. The 10 most recent payment-form records are kept per invoice and payment method and are cleared after 30 days. An invoice that meets these conditions can still be marked Paid for the form amount by anyone holding the test keys, so on a production site a test-mode payment method must not be offered to clients and client invoices must not be assigned to it.
 - When ECPay's public test merchant or test keys are entered without test mode enabled, the module treats the payment method as not configured: no payment button is shown, no notification is accepted, no query is sent and no refund is made.
 - The credited amount is the amount actually received as reported by ECPay and must be an integer greater than 0.
-- Each transaction is credited only once. This covers resent notifications, notifications that arrive at the same time, a payment found by a notification and a scheduled query at the same time, and notifications resent after the payment record is deleted in the admin area.
+- Each transaction is credited only once. This covers resent notifications, notifications that arrive at the same time, a payment found by a notification and a scheduled query at the same time, and notifications resent after the payment record is deleted in the admin area. While another notification is still being credited, the notification endpoint replies `0|Processing` and ECPay resends the notification; the resent notification receives `1|OK`.
 - Payment details and extra payment information are format-checked before they are stored and fully escaped when displayed. Extra payment information keeps only fields such as the last four card digits and the authorization code; the first six card digits are not stored.
 - For notifications that fail verification, only a few fields are logged, and only letters and digits are kept; requests whose CheckMacValue has an invalid format are not logged.
 - The source IPs of notifications can additionally be restricted.
@@ -867,11 +1255,13 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 - Administrator alerts are triggered only by notifications that pass CheckMacValue verification, responses from ECPay APIs and the processes of the module itself, and are subject to an hourly limit.
 - The download URL of the reconciliation file is fixed in code; only HTTPS is used, with certificate verification, and the response size is limited to 8 MB.
 - The reconciliation file has no CheckMacValue. Its content is used only for comparison, records and alerts, and never to credit, refund or change the status of transactions; control characters and markup are removed and the length is limited before it is written to records and e-mails.
+- The download URL of the credit card funding reconciliation file is likewise fixed in the code, with the same connection conditions as the reconciliation file; its content is used only for totals, comparison, records and alerts, and is processed in the same way before it is written.
 
 ### Admin overview page and e-invoices
 
 - The pages of both addon modules are restricted to the permitted administrator roles by the WHMCS "Access Control" setting, and the content is fully escaped before output.
 - Actions on the e-invoice admin page are always sent by POST and carry a verification token that is calculated with the e-invoice keys and bound to the administrator session; nothing runs when verification fails. The forms also carry the WHMCS form token.
+- Actions on the overview page (marking events and discrepancies, sending a test message, testing the notification URLs, resending payment details on the transactions tab) are likewise sent by POST and carry a verification token bound to the administrator session together with the WHMCS form token; the token is calculated with a random key stored in `mod_ecpay_state`, and the key is never output to the page. When the session cannot be obtained, no buttons are shown and nothing runs. The event name is validated before use; the test message has fixed content and contains no text from the submitted form.
 - The hosts of the e-invoice API are fixed in code; only HTTPS is used, with certificate verification, and responses must be decryptable with the e-invoice HashKey and HashIV.
 - When an invoice is paid, only a Queued record is added; no connection to ECPay is made during the payment flow.
 - The e-invoice record table does not store the name, address or e-mail address of the buyer; only the buyer type and the tax ID or donation code are recorded.
@@ -885,12 +1275,30 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 - The Dashboard widget outputs only statistics and times, without keys, buyer details or trade numbers.
 - The form for setting the issuing method of a client in the admin area is sent by POST and carries a verification token bound to the administrator session; the Activity Log does not record barcodes, donation codes or tax IDs.
 - The daily digest e-mail contains only statistics, event names, trade numbers or invoice IDs, and times, without keys, buyer details or payment details.
+- The webhook URL accepts only the Discord and Slack Incoming Webhook formats: `https://` in lower case, fixed host names and path formats, and no credentials, other ports or other query parameters. Redirects are not followed, so the URL cannot be used to connect to other hosts. The content posted is plain text; Markdown characters in Discord messages are escaped and mentions (`allowed_mentions`) and link previews are disabled, and `&`, `<` and `>` in Slack messages are sent as character references.
+- The custom webhook URL accepts only domain-name URLs starting with lowercase `https://`, without IP addresses, credentials or other ports; redirects are not followed, and the response body is neither used nor stored. The signature is calculated with HMAC-SHA256, and the signing secret does not appear on pages, in records, in the settings list or in the diagnostic report; request headers are validated before sending and contain no line breaks.
+- The notification URL test sends requests only to the notification endpoints of the module itself: the URL is built from the WHMCS System URL or the "Notification URL" of the payment method and a fixed endpoint path, uses HTTPS only, and redirects are not followed. The request contains no keys or transaction data; the response of the endpoint is shown only when it matches a fixed format, and any other content is neither shown nor stored.
+- The host of Telegram notifications is fixed to `api.telegram.org`, and the format of the Bot Token and the Chat ID is checked before use; messages are plain text without `parse_mode`, with link previews disabled. The Bot Token does not appear on pages or in records.
+- The cron heartbeat URL accepts only a URL that starts with `https://` in lower case and uses a domain name; IP addresses, credentials and other ports are not accepted. The request is a GET without a body, redirects are not followed, and the response body is neither used nor stored.
+- The diagnostic report outputs only versions, switch states, times and counts, and contains no Merchant ID, keys, URLs, IP addresses, trade numbers, paths or client data; the page is a read-only GET request and its content is escaped before output.
+- Apart from the outbound connection check in step 1 and the notification URL test in step 4, the setup wizard is a read-only GET page and changes no settings; the page does not show Merchant IDs, keys, the Webhook URL, the heartbeat URL or full file paths, and the step parameter accepts only integers from 1 to 7.
+- The targets of the outbound connection check are fixed to the ECPay hosts, determined by the environment of the payment methods and the enabled features; no URL from the submitted form is accepted. The request is a HEAD request without data, verifies the certificate and does not follow redirects.
+- Payment notifications and expiry notices are produced by the cron from the transaction records and accept no external input. A payment notification contains no client data, Merchant ID or keys; an expiry notice is always addressed to the client of the invoice and does not contain the expired payment details.
+- Transaction search is submitted by GET; input is limited to letters and digits, up to 20 characters, and no query is run otherwise; the query uses bound parameters and the results are escaped before output.
+- The queries of the transactions and monthly report tabs are read-only GET requests. The filter accepts only fixed options and the payment method must be a module name of this module; any other value is replaced by the default. Queries use bound parameters and the results are escaped before output.
+- Resending payment details on the transactions tab accepts only the MerchantTradeNo; the recipient is always the client of the invoice and the content of the e-mail comes from the transaction record, with no text from the submitted form. The conditions are evaluated again on the server at submission, regardless of whether the page showed the button.
+- The monthly report e-mail and its webhook message contain only statistics and amounts, without keys, buyer details or trade numbers; when credit card funding covers several Merchant IDs, the Merchant IDs are included.
+- Action permissions are checked on the server: for a role not on the list, the buttons are not shown, a submitted request is rejected before it is performed, and the resend form on the transactions tab and the query and resend links on the admin invoice page are not generated. The role is obtained from the administrator's login session through `tbladmins` and `tbladminroles`; nothing in the request is used.
+- A custom webhook notification awaiting retry holds only its subject and text, the same content as the alert e-mail, without keys, URLs or signatures; the signature is calculated again on each retry.
+- The settings list contains no Merchant ID, keys or merchant check code; password fields, URLs, IP addresses and notification recipients are listed only as filled in or not. A pasted list is treated as untrusted content: its length, the number of modules and settings and the length of each value are limited, lines that do not match the format are discarded, and values are escaped before display; the comparison writes nothing to the database and does not log the pasted content.
+- The query URL of the new version notice is fixed in the code. Only the version number is taken from the response and its format (`x.y.z`) is checked; a response in any other format is not used. The link in the notice is built from that version number and always points to the release page of this module.
 
 ### Other
 
 - The HashKey and HashIV never appear on pages, in e-mails or in logs.
 - The content of the payment details e-mail is composed by the module, and the payment details are fully escaped; the invoice link uses only the WHMCS System URL.
-- Program files other than the notification endpoints cannot be executed directly by URL.
+- The barcode image endpoint accepts only GET and HEAD, does not read transaction data and does not use the ECPay keys. It responds with 404 when the signature does not match, the payment deadline has passed or a parameter is malformed. The barcode content is limited to characters that Code 39 can encode, with a maximum of 20 characters.
+- Program files other than the notification endpoints and the barcode image endpoint cannot be executed directly by URL.
 
 Each request that fails verification but resembles a notification leaves one entry in the Gateway Log, which helps in tracing problems such as incorrectly set keys. To guard against large numbers of requests, set a rate limit on the notification paths in the WAF or CDN.
 
@@ -900,18 +1308,29 @@ Each request that fails verification but resembles a notification leaves one ent
 - Refunds from the admin area support only credit card and credit card installment transactions, and transactions paid by card through ECPay PAY or All payment methods.
 - When ATM, convenience store or cardless installments is chosen in ECPay PAY, the payment details and the application progress are shown only in the app and not on the WHMCS invoice page.
 - WebATM requires a computer and a chip card reader and does not support phones.
-- E-invoices support only general tax e-invoices of the B2C e-invoice API. Special tax, EasyCard and iPASS carriers, and the B2B e-invoice API (exchange and storage modes) are not supported. "Determined by WHMCS tax" applies only to invoices with a tax rate of 5%; second-level tax rates (Level 2) and compound tax are not supported. Delayed issuing is handled by the Queued records of the module; ECPay's delayed issuing API is not used.
+- The e-invoice module supports only general tax e-invoices of the B2C e-invoice API. Special tax, EasyCard and iPASS carriers, and the B2B e-invoice API (exchange and storage modes) are not supported. "Determined by WHMCS tax" applies only to invoices with a tax rate of 5%; second-level tax rates (Level 2) and compound tax are not supported. Delayed issuing is handled by the Queued records of the module; ECPay's delayed issuing API is not used.
 - Automatic voiding or allowances after a refund must be enabled separately and apply only to invoices with refund transactions. Cancelled or deleted invoices, partial refunds of mixed tax e-invoices, and all cases in which automatic processing is not enabled are only listed as Needs attention.
 - E-invoices with a tax ID cannot be stored in a mobile barcode carrier or a citizen digital certificate carrier; with an address they are marked for printing, and otherwise they are stored in the ECPay e-invoice carrier.
 - ECPay in-page payment 2.0, recurring credit card payments and card binding are not supported. Recurring charges are handled by the billing cycles of WHMCS.
 - The built-in browsers of apps such as LINE and Facebook may be unable to complete a payment. This is a limitation of the ECPay payment page; open the page in the browser of the phone instead.
 - ECPay blocks parameters that contain system command keywords (see the [integration notes](https://developers.ecpay.com.tw/2858/)). The module removes symbols from the item name; when orders cannot be created in the production environment for this reason, adjust the "Item name" setting.
-- Convenience store barcodes are drawn on the invoice page in Code 39 and should be printed and paid at the counter; a phone screen cannot always be read by the scanner. The same applies to barcodes converted from convenience store codes.
-- All payment methods cannot set the payment deadline, installment periods or amount range individually, and convenience store codes issued through it cannot be converted to barcodes.
+- Convenience store barcodes are drawn on the invoice page in Code 39 and should be printed and paid at the counter; a phone screen cannot always be read by the scanner. The same applies to barcodes converted from convenience store codes. The barcode images in the e-mail have the same content and are displayed only when the mail client loads external images.
+- The All payment methods module does not allow the payment deadline, installment periods or amount range to be set individually, and convenience store codes issued through it cannot be converted to barcodes.
+- Webhook notifications support Discord and Slack Incoming Webhooks, Telegram bots and the JSON [custom webhook](#custom-webhook). The content format of the custom webhook is fixed, without custom fields or templates. Failed posts to Discord, Slack and Telegram are not retried; [Retry on failure](#retry-on-failure) of the custom webhook must be enabled separately, may deliver the same notification more than once, and does not guarantee delivery.
+- In the [monthly report](#monthly-report), credited payments come from the transaction records of the module, refunds from the WHMCS Transactions and funding from credit card funding reconciliation; the three are calculated on different bases and are not reconciled against each other. The report does not include the funding and fees of ATM, convenience store and other payment methods.
+- The [monthly delivery](#monthly-delivery) of the monthly report runs only from the 1st to the 7th of each month; a missed report is not sent later and a failed delivery is not retried. The content of the report cannot be customized.
+- `[schema]` in the diagnostic report compares only the names of columns and indexes and cannot detect differences in type or length.
+- [Action permissions](#action-permissions) restrict only the actions on the module pages, not viewing or exporting the pages, nor the built-in WHMCS refund.
+- The [notification URL test](#notification-url-test) connects from the server to itself and cannot verify whether connections from ECPay are blocked by a firewall, WAF or CDN.
+- The [outbound connection check](#outbound-connection-check) only confirms that the server can connect to the ECPay hosts; it does not verify the keys, the API responses or the connection from ECPay back to the notification URLs.
+- [Payment notifications](#payment-notification) are posted when the cron runs, not in real time; at most 10 are posted per run, and payments credited during a cron outage of more than 24 hours are not posted. Payments added manually in the WHMCS admin area are not posted.
+- [Expiry notices](#expiry-notice) cover only transactions with issued payment details; clients who open the invoice page without obtaining payment details, or who do not complete a credit card or other payment, are not notified.
+- The notice of a stalled cron is shown only on admin pages. The module cannot send a notification while the cron is stalled; a heartbeat URL and an external monitoring service are required for that.
+- Credit card funding reconciliation applies only to credit card transactions in the production environment and does not cover the funding of other payment methods such as ATM and convenience stores.
 
 ## Verification scope
 
-Automated tests cover a range of cases for the CheckMacValue, notification handling, prevention of duplicate crediting, scheduled query, refunds, transaction information in the admin area, the payment details e-mail, convenience store barcodes, the payment deadline reminder, administrator alerts, transaction records on the admin invoice page, daily reconciliation, key verification, resending of payment details, transaction record retention and the text of each language. The order content of the twelve payment methods and of All payment methods, and options such as UnionPay, bonus point redemption, stored card, bank, convenience store and hidden payment methods, were sent to the ECPay test environment and confirmed to be accepted; order queries, credit card transaction detail queries, convenience store barcode queries and reconciliation file downloads were also verified against actual responses from the ECPay test environment.
+Automated tests cover a range of cases for the CheckMacValue, notification handling, prevention of duplicate crediting, scheduled query, refunds, transaction information in the admin area, the payment details e-mail, convenience store barcodes, the payment deadline reminder, the expiry notice, payment notifications, the outbound connection check, administrator alerts, transaction records on the admin invoice page, daily reconciliation, key verification, resending of payment details, transaction record retention and the text of each language. The order content of the twelve payment methods and of All payment methods, and options such as UnionPay, bonus point redemption, stored card, bank, convenience store and hidden payment methods, were sent to the ECPay test environment and confirmed to be accepted; order queries, credit card transaction detail queries, convenience store barcode queries and reconciliation file downloads were also verified against actual responses from the ECPay test environment.
 
 The admin overview page, and e-invoice encryption, tax ID checks, buyer details, amounts and items, issuing and retries, voiding, allowances, synchronization, admin pages and hooks, are likewise covered by automated tests. E-invoice issuing (ECPay carrier, tax ID with printing, donation, mobile barcode, tax-exempt, conversion of tax-exclusive pricing, discount items), queries, paper allowances, allowance queries, voiding of allowances and voiding of e-invoices were run with the code of the module in the ECPay e-invoice test environment.
 
@@ -923,7 +1342,25 @@ The citizen digital certificate carrier, the issuing method form in the client a
 
 Switching of the admin language, completeness of the English text map (every piece of admin text has an English counterpart with matching format parameters), the content of the English screens, the conversion of stored notes on English screens, and the fact that content written to tables, logs and alert e-mails is not affected by the admin language, are likewise covered by automated tests.
 
-The automated tests run on SQLite and were run once each on PHP 8.1, 8.2, 8.3 and 8.4. The same test suite was also run on MariaDB 10.11.20, 11.4.14 and 11.8.9 (without emulated prepared statements; 11.4.14 and 11.8.9 with default, strict and empty `sql_mode`, and 11.8.9 also with the server default collation `utf8mb4_uca1400_ai_ci`); table creation, the addition of columns to tables of earlier versions, and all queries passed. Behavior on PHP versions below 8.1 was run on PHP 7.4: the settings page shows only the version requirement, the invoice page outputs no payment form, the notification endpoints reply `0|Unsupported PHP Version`, and the hooks and addon modules load no other code.
+The names of the payment banks, the barcode images in the e-mail (PNG format and bar layout, signature and expiry of the image URL, responses of the image endpoint), the admin language when settings are stored in encrypted form, and the fact that the settings of payment methods that are not activated are not read, are likewise covered by automated tests. The barcode images were additionally read with an independent imaging library and decoded; the content matches the original numbers.
+
+Webhook notifications (URL validation, the Discord and Slack message formats, each setting, the hourly limit), the new version notice, credit card funding reconciliation (parsing, totals, comparison and scheduling), the invoice notes after an e-invoice is voided, and the data handling when a client is deleted are likewise covered by the automated tests; webhook posts and the download of the funding reconciliation file are verified with test doubles. The connection used to query GitHub has been run against another public repository.
+
+Telegram notifications (validation of the token and the Chat ID, the message format, interpretation of the response), the recording of cron runs and the stall notice, the heartbeat (URL validation, interval, recording of the result) and the diagnostic report (the content of each section and the absence of secrets) are likewise covered by the automated tests; Telegram and heartbeat requests are verified with test doubles and no request was sent to the actual services.
+
+Actions on the overview page (the verification token, marking events and discrepancies as handled and reopening them, the results and the interval limit of the test message), the settings list (the content of the list and the checks that it contains no secrets, the parsing and limits of pasted content, and the comparison results) and the download registration of funding reconciliation are likewise covered by the automated tests; the test message is verified with test doubles and no request was sent to the actual services. The download registration, the registration of discrepancies and marking as handled were also run concurrently from multiple processes on the MariaDB and MySQL versions listed below.
+
+The setup wizard (the check results of each step, the assessment of the notification URL, the grouping of key verification results and the checks that it contains no secrets) and transaction search (lookups by the three kinds of number, input checks and the result limit) are likewise covered by the automated tests; the key verification of the wizard is verified with stored results and test doubles, and no request was sent to ECPay.
+
+The notification URL test (the classification of each kind of response, the handling of a host that cannot be reached, the time limit, the stored result, the interval limit and the display in the wizard), the custom webhook (the checks of the URL and the signing secret, the request content, the signature, and use together with other destinations) and the tabs of the admin pages (selecting a tab, returning to the same tab after a form is sent) are likewise covered by the automated tests; the requests of both features are verified with test doubles, and none was sent to a real host. The layout of the admin pages was also reviewed locally on preview pages rendered with the style sheet of the WHMCS 9.1.3 admin theme (Blend).
+
+The transactions tab (filtering and ordering of each status, payment method and period, paging, parameter checks, export), the monthly report (month boundaries, credited payments by payment method, refund currencies, accumulated funding, export), retry on failure of the custom webhook (queuing, intervals, the retry limit, the number per cron run, the queue limit, reuse of the content) and action permissions (parsing of role names, the buttons and requests of each page, handling when the role cannot be determined) are likewise covered by the automated tests; retries are verified with test doubles and no request was sent to an actual receiver. The administrator role is read from test versions of `tbladmins` and `tbladminroles` and refunds from a test version of `tblaccounts`; neither was verified on an actual WHMCS.
+
+Resending payment details on the transactions tab (the conditions for showing the button, the verification token, the sending conditions, the interval shared with the admin invoice page, action permissions), the monthly delivery of the monthly report (the delivery period and hour, sending the report for a month only once, the separate switches of the two settings, handling of failed deliveries, the content), `[schema]` in the diagnostic report (the output for missing tables, columns and indexes and for a different collation) and the permission notice of the setup wizard are likewise covered by the automated tests. Webhook delivery of the monthly report is verified with test doubles and no request was sent to an actual receiver; the index and collation checks of `[schema]` run on MariaDB and MySQL test instances.
+
+All PHP files under `modules` and `includes` are also analysed statically with PHPStan 2.4.1 (level 5, PHP 8.1 syntax), with 0 findings; the WHMCS classes and functions are replaced by the definitions in `.github/phpstan/whmcs.php`, which are written from the WHMCS documentation and have not been compared with the actual WHMCS code.
+
+The automated tests run on SQLite and were run once each on PHP 8.1, 8.2, 8.3, 8.4, 8.5 and 8.6. The same test suite was also run on MariaDB 10.11.20, 11.4.14 and 11.8.9 and on MySQL 8.0.46, 8.4.13, 9.7.4 and 26.10.0 (without emulated prepared statements; MariaDB 11.4.14 and 11.8.9 with default, strict and empty `sql_mode`, and 11.8.9 also with the server default collation `utf8mb4_uca1400_ai_ci`; MySQL 8.4.13 with default and strict `sql_mode` and with the server default collation `utf8mb4_0900_ai_ci`, the other MySQL versions with default settings); table creation, the addition of columns to tables of earlier versions, and all queries passed. Simultaneous requests were also run on each of these MariaDB and MySQL versions with multiple processes and multiple servers: for the crediting of a payment, the payment details e-mail, the deadline reminder, the refund lock and the issuing of an e-invoice, only one party obtains the right to process each record; payment notifications that arrive at the same time are credited only once; and no error occurs when multiple processes create the tables for the first time at the same moment. Behavior on PHP versions below 8.1 was checked on PHP 7.2, 7.3, 7.4 and 8.0: the settings page shows only the version requirement, the invoice page outputs no payment form, the notification endpoints reply `0|Unsupported PHP Version`, and the hooks and addon modules load no other code.
 
 The following items are not yet fully verified in an actual environment; confirm them on a test site before production use:
 
@@ -953,24 +1390,27 @@ The following items are not yet fully verified in an actual environment; confirm
 - Actual payments and notification content of All payment methods, including the notifications when payment details are issued or cardless installments are applied for through this module.
 - The actual display of "Environment check" on the settings page in the WHMCS admin area.
 - The actual execution of key verification on the WHMCS settings page, and the replies of the production environment to incorrect keys and an incorrect Merchant ID. The reply content was confirmed in the ECPay test environment.
-- The Simplified Chinese and Japanese text has not been proofread by native speakers. Confirm on a test site whether the names of the built-in WHMCS language files match the table under Client-facing languages.
+- The Simplified Chinese, Japanese and English text, including the English admin text and this document, has not been proofread by native speakers. Confirm on a test site whether the names of the built-in WHMCS language files match the table under Client-facing languages.
 - The actual delivery result of "Resend payment details" in WHMCS.
 - The actual position and layout of the transaction records on the admin invoice page in the WHMCS admin area, and the operation of the "Query ECPay" link on the invoice page. The link points to `invoices.php?action=edit&id=`, and the verification token uses the administrator session.
 - The actual delivery result, recipients and layout of administrator alerts in WHMCS.
 - The actual delivery result of the payment deadline reminder e-mail in WHMCS.
+- The actual delivery result of the expiry notice e-mail in WHMCS, and its timing in a real cron.
+- The actual delivery of "Webhook: payment received" to real receivers, and its execution in a real cron.
+- The result of the outbound connection check on a real server: connections to the hosts of the ECPay production environment, the display when the server firewall blocks them, and the actual submission of the "Check outbound connections" form in the WHMCS admin area. Responses from the four hosts of the ECPay test environment have been confirmed, as has the DNS error reported for a host name that cannot be resolved.
 - The reconciliation file in the production environment: the download after the server IP is added, the file size and column content, and whether simulated payment transactions are listed in the file. Download and comparison were confirmed in the ECPay test environment.
-- PHP versions below 8.1 other than 7.4, and versions 8.5 and later. Behavior below 8.1 was run only on PHP 7.4.
+- PHP 7.1 and earlier, and PHP 8.7 and later.
 - Activation, saving of settings, "Access Control", display of the admin pages and form submission of both addon modules in WHMCS.
-- Triggering of the e-invoice `InvoicePaid` hook under the various crediting methods (gateway notification, manual crediting, applied credit, combined payment), and loading of the `hooks.php` of the addon module in the WHMCS cron.
+- Triggering of the e-invoice `InvoicePaid` hook under the various crediting methods (gateway notification, manually added payment, applied credit, Mass Payment), and loading of the `hooks.php` of the addon module in the WHMCS cron.
 - How WHMCS stores the settings of addon modules. The WHMCS cron reads the e-invoice settings from `tbladdonmodules`; when the keys it reads differ from the settings page, the admin page shows "The settings read by the cron differ from this page".
 - Recording of the e-invoice number in the invoice Notes, and the actual result of the issuing failure alert in WHMCS.
 - E-invoices in the ECPay production environment: number ranges, the various error codes, checks of mobile barcodes and donation codes, negative items, e-invoices marked for printing, and the e-invoice and allowance notices sent by ECPay.
-- Creation and querying of the tables on MySQL. The automated tests use SQLite and MariaDB (10.11.20, 11.4.14, 11.8.9).
+- MySQL and MariaDB versions other than those listed above. The automated tests use SQLite, MariaDB (10.11.20, 11.4.14, 11.8.9) and MySQL (8.0.46, 8.4.13, 9.7.4, 26.10.0).
 - The buyer consent flow of online allowances and the consent notification actually sent by ECPay. The ECPay test environment sends no consent notices, and the handling of the notification is verified only by automated tests based on the documentation; how the allowance appears in the allowance query of ECPay after the buyer consents is also not confirmed.
 - Mobile barcode and donation code verification results in the ECPay production environment. The test environment replies that any content exists.
 - The URL of the ECPay print page in the production environment and the layout of each print format.
 - The point in time at which voiding or an online allowance becomes possible after void and reissue. The test environment replies after void and reissue that the upload status must be updated first.
-- The various reply codes when the cancellation of an online allowance is rejected. The test environment replies `5070250` when a cancelled allowance is cancelled again; the module does not decide by code and confirms through the allowance query and the allowance balance instead.
+- The various reply codes when the cancellation of an online allowance is rejected. The test environment replies `5070250` when a cancelled allowance is cancelled again; the module does not decide by code and confirms through the allowance query and the remaining allowance amount instead.
 - For client accounts with several users (Users), the range of e-invoices each user can see in the client area.
 - The actual download result of CSV export in the WHMCS admin area. The module clears the output buffer and sends the file before the addon module outputs the page; when page output has already started, a notice is shown instead.
 - The actual display of the e-invoice list page in the client area, the Billing menu item and the `{$ecpayInvoice}` template variable in WHMCS, and the layout under each theme.
@@ -978,18 +1418,48 @@ The following items are not yet fully verified in an actual environment; confirm
 - The actual delivery result, recipients and layout of the daily digest e-mail in WHMCS, and loading of the `hooks.php` of the overview addon module in the WHMCS cron.
 - The actual triggering of the `PreDeleteClient` hook when a client is deleted in WHMCS.
 - The actual display and form submission of the page for setting the issuing method of a client in the WHMCS admin area.
-- The syntax check and release workflows of GitHub Actions (`.github/workflows/`) have not been run on GitHub.
+- The syntax check, static analysis and release workflows of GitHub Actions (`.github/workflows/`) have not been run on GitHub. The commands of each syntax check step were run one by one on PHP 7.2 to 8.6, and the static analysis was run on PHP 8.4; the steps that check out the source, install PHP and PHPStan and create the Release were not run.
 - The actual display and layout of the English admin screens in WHMCS.
-- Reading of the "Admin language" setting of the payment methods in WHMCS. The module queries `tblpaymentgateways` directly and shows Traditional Chinese when the value cannot be read or is not recognized.
+- Reading of the "Admin language" setting of the payment methods in WHMCS. The module queries `tblpaymentgateways` first and reads the setting through `getGatewayVariables()` when the value is not recognized; the actual display after switching to English on a site that stores settings in encrypted form has not been verified.
+- Display of the barcode images in the e-mail in actual mail clients, retrieval of the image endpoint by the image proxy of a mail service through a CDN or WAF, and the scanning result at the convenience store counter after printing.
+- Whether the plain-text version of the barcode e-mail, converted by WHMCS, keeps the invoice link.
+- The actual result that payment methods that are not activated no longer cause WHMCS to write to the Activity Log when the Payment Gateways page is opened.
+- The actual result of selecting "Refund through Gateway" in WHMCS for a payment method without refunds: WHMCS reports a failed refund, the invoice stays Paid, and the reason is recorded in the Gateway Log.
 - The selected state of each dropdown on the Addon Modules settings page after the language of an addon module is switched. The module rewrites the saved option text when `hooks.php` is loaded; whether WHMCS reloads the page after the settings are saved is not verified.
 - The result of converting actual stored notes on English screens. The conversion matches the fixed text of the module and is verified by automated tests only.
 - Reading of the language setting when the overview addon module is deactivated. When it cannot be read, the deactivation message is in Traditional Chinese.
+- The actual delivery of webhook posts to Discord and Slack and how the messages are displayed. The message formats are written from the documentation of both services and verified only with test doubles.
+- The actual query result of the new version notice for the repository of this module. Until the repository is public and a Release is created, the query finds no release.
+- The actual responses of credit card funding reconciliation in the ECPay production environment: the column names and format of the file, whether the order number is the merchant trade number or the ECPay trade number, how refund rows are represented, the responses when there is no data or an error occurs, and when each funding date becomes available around holidays and consecutive holidays. The ECPay stage environment does not provide this file.
+- How WHMCS stores and displays the password fields of an addon module (the webhook URL, the custom webhook URL and signing secret, the Telegram Bot Token and the cron heartbeat URL).
+- The actual delivery of Telegram notifications and how the messages are displayed. The message format is written from the Telegram Bot API documentation and verified only with test doubles.
+- The actual delivery of the cron heartbeat to a monitoring service, and whether the `AfterCronJob` hook is triggered on every run of the WHMCS cron.
+- The effect of the delayed reply on the ECPay notification time limit when none of the notification destinations responds.
+- The actual content of the diagnostic report in WHMCS, including the reading of the WHMCS version (`Version` in `tblconfiguration`).
+- The actual triggering of the `PreDeleteClient` hook of the payment modules (`includes/hooks/ecpay.php`) when a client is deleted in WHMCS, and whether the invoices of that client still exist in `tblinvoices` at that time.
+- The actual submission of "Mark as handled", "Reopen", "Send test message" and "Compare" of the settings list on the overview page in the WHMCS admin area: receiving POST on the addon module output page, the check of the WHMCS form token, and obtaining the administrator session.
+- The actual content of the settings list in WHMCS, including whether `getGatewayVariables()` returns the values of "Show on Order Form" (`visible`) and "Convert To For Processing" (`convertto`).
+- The actual results of "Send test message" for Discord, Slack and Telegram.
+- The actual delivery of the custom webhook to a real receiver, and signature verification by a receiver that follows the description.
+- The notification URL test on a real server: the behaviour when the server connects back to its own URL, the response when the site is behind a CDN or a reverse proxy, and the actual submission of the "Test notification URLs" form in the WHMCS admin area.
+- The actual display of the admin pages in the WHMCS admin area: switching tabs (which relies on the Bootstrap scripts already present in the WHMCS admin area), forms inside data tables, and the layout under admin themes other than Blend.
+- The actual display of the setup wizard in the WHMCS admin area: the links to `configgateways.php` and `configaddonmods.php`, whether `getGatewayVariables()` returns the System URL (`systemurl`), and the key verification against ECPay when the wizard is opened.
+- The actual submission of the transaction search form in the WHMCS admin area: whether the module name and the search input are carried over when the form is sent by GET to `addonmodules.php`.
+- The result of the download registration of funding reconciliation when WHMCS cron runs actually overlap.
+- Action permissions on an actual WHMCS: the `roleid` column of `tbladmins` and the `name` column of `tbladminroles`, the administrator ID in the login session, and matching of role names that contain characters other than letters and digits.
+- Refunds in the monthly report on an actual WHMCS: the type and time zone of the `date` column of `tblaccounts`, how each kind of refund is recorded, and the currency when the invoice has been deleted.
+- The accumulated credit card funding in the monthly report. The data comes from credit card funding reconciliation, which has not been verified in the ECPay production environment.
+- The actual display of the transactions and monthly report tabs in the WHMCS admin area, and the result of the filter form sent by GET to `addonmodules.php`.
+- Retry on failure of the custom webhook in an actual WHMCS cron run, and the result of retries against an actual receiver.
+- The actual display, form submission and delivery result of "Resend payment details" on the transactions tab in the WHMCS admin area.
+- The actual delivery result, recipients and layout of the monthly report e-mail in WHMCS, posting of "Webhook: monthly report" to an actual receiver, and the time the monthly delivery runs in an actual cron.
+- The result of `[schema]` in the diagnostic report on an actual host: the permission of the database account to read `SHOW INDEX` and `information_schema`, and tables upgraded from earlier versions.
 
 ## Database tables
 
 `mod_ecpay_trades` records the orders, issued payment details and payments created by the module. Its columns include the trade number, invoice ID, payment method, amount, payment details and deadline, status, next query time, extra payment information, sending times of the payment details e-mail and the reminder e-mail, payment time, simulated payment flag, invoice-currency amount of foreign-currency invoices, cached convenience store barcode, and refund requests with an unknown result.
 
-`mod_ecpay_state` records events and whether their alert e-mails were sent, reported discrepancies, the sending date of the daily digest e-mail, the progress of daily reconciliation and cleanup, key verification results, the time payment details were resent, the time of the last notification received for each payment method, and the most recently queried number range stock. The content consists only of event names, trade numbers, statuses and times and is kept for 60 days.
+`mod_ecpay_state` records events and whether their alert e-mails were sent or they were posted to the webhook, reported discrepancies, the sending date of the daily digest e-mail, the progress of daily reconciliation and cleanup, key verification results, the time payment details were resent, the time of the last notification received for each payment method, and the most recently queried number range stock. The content consists only of event names, trade numbers, statuses and times and is kept for 60 days. It also records the times of webhook posts (kept for 1 day), the progress and latest totals of credit card funding reconciliation, the time and result of the new version query, and the time of the last cron run and the heartbeat result. Events and discrepancies marked as handled (kept for 60 days), the download registrations of funding reconciliation (kept for 1 day), the key of the verification token for the overview page actions and the time of the last test message are also recorded in this table, together with the progress of payment notifications and expiry notices and the trade numbers already notified (kept for 3 and 7 days respectively) and the host count and result of the latest outbound connection check, as are the custom webhook notifications awaiting retry (subject and text, kept for up to 3 days), the monthly totals of credit card funding (kept for 800 days) and the delivery records of the monthly report (kept for 100 days).
 
 E-invoices use two more tables, which are created when the addon module is activated and kept when it is deactivated:
 
@@ -1002,9 +1472,23 @@ When upgrading from an earlier version, the module adds new columns automaticall
 
 E-invoice records are not affected by "Transaction record retention (months)" and are never deleted automatically by the module.
 
+### Data when a client is deleted
+
+When a client is deleted in WHMCS (the `PreDeleteClient` hook), the module handles the data of that client as follows. Setting a client to Closed does not trigger this.
+
+| Data | Handling |
+|---|---|
+| `mod_ecpay_trades` | The payment details (virtual account, convenience store code), extra payment information (last four card digits, authorization code and similar fields) and cached convenience store barcode of the transactions of that client's invoices are cleared. Trade numbers, amounts, statuses and times are kept. |
+| `mod_ecpay_invoices` | The buyer column (buyer type with tax ID or donation code) is cleared; records not yet issued are marked as Failed and are no longer issued. The numbers, amounts and statuses of issued e-invoices are kept. |
+| `mod_ecpay_invoice_choices` | The record of that client is deleted. |
+
+- The number of records handled is written to the Activity Log, without their content.
+- Issued e-invoices remain at ECPay; the module does not void e-invoices because a client is deleted.
+- `mod_ecpay_trades` is handled by `includes/hooks/ecpay.php` and the rest by `hooks.php` of the e-invoice addon module, which must be uploaded and activated respectively.
+
 ### Transaction record retention
 
-The settings of the payment method provide "Transaction record retention (months)". When set, the WHMCS cron deletes each day the records in `mod_ecpay_trades` whose creation time and last update time are both older than this number of months: credited transactions, and uncredited transactions past their payment deadline. Leave blank to keep records indefinitely.
+The settings of the payment method provide "Transaction record retention (months)". When set, the WHMCS cron each day deletes the records in `mod_ecpay_trades` whose creation time and last update time are both older than this number of months: credited transactions, and uncredited transactions past their payment deadline. Leave blank to keep records indefinitely.
 
 - Accepted values are 6 to 120. Values below 6 are treated as 6, and values above 120 as 120.
 - The setting is per payment method and deletes only the records of that payment method. At most 500 records are deleted per payment method per day, and the number deleted is recorded in the Gateway Log.
