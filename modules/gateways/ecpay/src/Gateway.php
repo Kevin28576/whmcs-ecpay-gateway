@@ -42,14 +42,16 @@ final class Gateway
     {
         return AdminText::with(
             AdminText::forGateway($method->module()),
-            static fn (): array => self::fields($method)
+            static fn (): array => self::withEnvironment($method, self::fields($method))
         );
     }
 
     /**
+     * 設定欄位，文字為目前的後台語言。不含環境檢查。
+     *
      * @return array<string, array<string, mixed>>
      */
-    private static function fields(PaymentMethod $method): array
+    public static function fields(PaymentMethod $method): array
     {
         $config = [
             'FriendlyName' => [
@@ -227,10 +229,19 @@ final class Gateway
                     Settings::REMIND_HOURS_MAX
                 ),
             ];
+            $config['ExpiredEmail'] = [
+                'FriendlyName' => AdminText::t('繳費期限屆滿後通知客戶'),
+                'Type' => 'yesno',
+                'Description' => AdminText::t(
+                    '已取號的帳單於繳費期限屆滿 %1$d 分鐘後仍未繳費時，寄送一封信通知客戶重新取號。超商條碼為屆滿 %2$d 天後，因綠界於繳費兩天後才通知付款結果。同一張帳單有多筆取號時，僅通知最晚的一筆；同一筆交易僅通知一次；啟用之前已屆滿的交易不通知。由 WHMCS 排程執行。',
+                    intdiv(ExpiryNotice::GRACE, 60),
+                    intdiv(ExpiryNotice::BARCODE_GRACE, 86400)
+                ),
+            ];
             $config['MailAlert'] = [
                 'FriendlyName' => AdminText::t('信件未寄出時通知管理員'),
                 'Type' => 'yesno',
-                'Description' => AdminText::t('寄給客戶的繳費資訊或繳費期限提醒未能寄出時，寄信給接收系統通知的管理員。未勾選時事件仍記錄於總覽頁，不寄信。'),
+                'Description' => AdminText::t('寄給客戶的繳費資訊、繳費期限提醒或取號逾期通知未能寄出時，寄信給接收系統通知的管理員。未勾選時事件仍記錄於總覽頁，不寄信。'),
             ];
         }
 
@@ -340,13 +351,20 @@ final class Gateway
             'StatementAlert' => [
                 'FriendlyName' => AdminText::t('對帳結果通知管理員'),
                 'Type' => 'yesno',
-                'Description' => AdminText::t('每日對帳發現差異或無法完成時，寄信給接收系統通知的管理員，每個特店編號每日至多各一封。未勾選時差異仍寫入 Gateway Log 並列於總覽頁，不寄信。'),
+                'Description' => AdminText::t('每日對帳或信用卡撥款對帳發現差異、無法完成時，寄信給接收系統通知的管理員。未勾選時差異仍寫入 Gateway Log 並列於總覽頁，不寄信。'),
             ],
             'DailyStatement' => [
                 'FriendlyName' => AdminText::t('每日對帳'),
                 'Type' => 'yesno',
                 'Description' => AdminText::t(
                     '每日下載綠界的對帳媒體檔，比對前三日已付款的交易與 WHMCS 的入帳紀錄，差異寫入 Gateway Log；已勾選「對帳結果通知管理員」時一併寄信。同一特店編號只需於一個付款方式啟用。須先至綠界廠商管理後台的「系統介接設定」加入主機的對外 IP，並上傳 includes/hooks/ecpay.php。對帳結果僅供查核，不據以入帳。'
+                ),
+            ],
+            'FundingStatement' => [
+                'FriendlyName' => AdminText::t('信用卡撥款對帳'),
+                'Type' => 'yesno',
+                'Description' => AdminText::t(
+                    '每日下午下載綠界的信用卡撥款對帳檔，彙總前一日撥款入帳的交易金額、手續費與撥款金額，並與模組的交易紀錄比對，結果寫入 Gateway Log；已勾選「對帳結果通知管理員」時，差異一併寄信。同一特店編號只需於一個付款方式啟用。須先至綠界廠商管理後台的「系統介接設定」加入主機的對外 IP，並上傳 includes/hooks/ecpay.php。綠界的測試環境不提供此對帳檔，測試模式不執行。對帳結果僅供查核，不據以入帳或退款。'
                 ),
             ],
             'KeepMonths' => [
@@ -368,7 +386,7 @@ final class Gateway
             'testFullFlow' => [
                 'FriendlyName' => AdminText::t('測試模式允許入帳'),
                 'Type' => 'yesno',
-                'Description' => AdminText::t('僅限獨立的測試站使用。測試金鑰為公開資訊，於正式站啟用將使任何人皆可將帳單標記為已付款。'),
+                'Description' => AdminText::t('建議僅於獨立的測試站使用。測試金鑰為公開資訊，通知僅在付款表單已由模組留下紀錄、金額相符，且帳單指定本付款方式時處理。於正式站測試時，請勿勾選 Show on Order Form，並於測試完成後取消勾選。'),
             ],
             AdminText::SETTING => [
                 'FriendlyName' => AdminText::t('後台語言'),
@@ -378,6 +396,18 @@ final class Gateway
             ],
         ];
 
+        return $config;
+    }
+
+    /**
+     * 加上環境檢查的結果。無法檢查時不顯示此欄位。
+     *
+     * @param array<string, array<string, mixed>> $config
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private static function withEnvironment(PaymentMethod $method, array $config): array
+    {
         try {
             $report = Environment::report($method);
             try {
@@ -544,8 +574,8 @@ final class Gateway
             'base' => $base === null ? '' : $base->field(),
         ]);
 
-        // 已啟用排程查詢時記錄交易編號；記錄失敗不影響付款。
-        if ($settings->autoQuery && $settings->canRecord()) {
+        // 已啟用排程查詢時記錄交易編號供查詢使用；測試模式一律記錄，供通知核對。記錄失敗不影響表單的顯示。
+        if ($settings->canRecord() && ($settings->autoQuery || $settings->testMode)) {
             try {
                 $store->recordCheckout(
                     $fields['MerchantTradeNo'],
@@ -554,7 +584,7 @@ final class Gateway
                     $settings->merchantId,
                     $amount['amount'],
                     $now,
-                    CheckSchedule::first($method, $now),
+                    $settings->autoQuery ? CheckSchedule::first($method, $now) : null,
                     $base === null ? '' : $base->field()
                 );
             } catch (\Throwable $e) {
@@ -656,6 +686,10 @@ final class Gateway
      */
     public static function refund(PaymentMethod $method, array $params): array
     {
+        if (!$method->supportsRefund()) {
+            return Refund::unsupported();
+        }
+
         try {
             $settings = Settings::fromParams($method, $params);
             $refund = new Refund(

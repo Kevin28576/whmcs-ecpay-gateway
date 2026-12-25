@@ -21,6 +21,11 @@ function ecpay_webatm_link($params)
     return \WhmcsEcpay\Entry::link('ecpay_webatm', $params);
 }
 
+function ecpay_webatm_refund($params)
+{
+    return \WhmcsEcpay\Entry::refund('ecpay_webatm', $params);
+}
+
 function ecpay_webatm_TransactionInformation(array $params = []): \WHMCS\Billing\Payment\Transaction\Information
 {
     return \WhmcsEcpay\Entry::transactionInformation('ecpay_webatm', $params);

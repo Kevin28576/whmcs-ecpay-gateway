@@ -96,6 +96,23 @@ final class Refund
     }
 
     /**
+     * 不提供退款的付款方式的回覆。
+     *
+     * 模組未定義退款函式時，WHMCS 將「Refund through Gateway」視為已完成並記錄退款交易；
+     * 各付款方式皆定義退款函式，不提供退款者一律拒絕。
+     *
+     * @return array{status: string, rawdata: array<string, string>}
+     */
+    public static function unsupported(): array
+    {
+        return self::result(
+            self::DECLINED,
+            '此付款方式不支援由 WHMCS 退款，未向綠界送出退款請求，款項未變動。'
+            . '請於綠界廠商管理後台或以其他方式完成退款後，於 Refund Type 選擇「Manual Refund Processed Externally」登記'
+        );
+    }
+
+    /**
      * @param string $transactionId WHMCS 的交易編號，即綠界交易編號（TradeNo）
      * @param string $amount        WHMCS 傳入的退款金額（xxx.xx）
      *
@@ -110,7 +127,7 @@ final class Refund
         $method = $this->settings->method;
 
         if (!$method->supportsRefund()) {
-            return self::result(self::DECLINED, '此付款方式不支援由 WHMCS 退款，請至綠界廠商管理後台處理');
+            return self::unsupported();
         }
         if (!$this->settings->isConfigured()) {
             return self::result(self::ERROR, '模組尚未設定特店編號與金鑰');

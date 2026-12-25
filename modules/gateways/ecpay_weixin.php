@@ -21,6 +21,11 @@ function ecpay_weixin_link($params)
     return \WhmcsEcpay\Entry::link('ecpay_weixin', $params);
 }
 
+function ecpay_weixin_refund($params)
+{
+    return \WhmcsEcpay\Entry::refund('ecpay_weixin', $params);
+}
+
 function ecpay_weixin_TransactionInformation(array $params = []): \WHMCS\Billing\Payment\Transaction\Information
 {
     return \WhmcsEcpay\Entry::transactionInformation('ecpay_weixin', $params);

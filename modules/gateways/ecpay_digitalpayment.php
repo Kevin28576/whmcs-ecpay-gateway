@@ -21,6 +21,11 @@ function ecpay_digitalpayment_link($params)
     return \WhmcsEcpay\Entry::link('ecpay_digitalpayment', $params);
 }
 
+function ecpay_digitalpayment_refund($params)
+{
+    return \WhmcsEcpay\Entry::refund('ecpay_digitalpayment', $params);
+}
+
 function ecpay_digitalpayment_TransactionInformation(array $params = []): \WHMCS\Billing\Payment\Transaction\Information
 {
     return \WhmcsEcpay\Entry::transactionInformation('ecpay_digitalpayment', $params);

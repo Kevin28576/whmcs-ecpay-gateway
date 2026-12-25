@@ -21,6 +21,11 @@ function ecpay_applepay_link($params)
     return \WhmcsEcpay\Entry::link('ecpay_applepay', $params);
 }
 
+function ecpay_applepay_refund($params)
+{
+    return \WhmcsEcpay\Entry::refund('ecpay_applepay', $params);
+}
+
 function ecpay_applepay_TransactionInformation(array $params = []): \WHMCS\Billing\Payment\Transaction\Information
 {
     return \WhmcsEcpay\Entry::transactionInformation('ecpay_applepay', $params);

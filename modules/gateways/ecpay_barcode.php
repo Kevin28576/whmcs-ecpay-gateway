@@ -21,6 +21,11 @@ function ecpay_barcode_link($params)
     return \WhmcsEcpay\Entry::link('ecpay_barcode', $params);
 }
 
+function ecpay_barcode_refund($params)
+{
+    return \WhmcsEcpay\Entry::refund('ecpay_barcode', $params);
+}
+
 function ecpay_barcode_TransactionInformation(array $params = []): \WHMCS\Billing\Payment\Transaction\Information
 {
     return \WhmcsEcpay\Entry::transactionInformation('ecpay_barcode', $params);

@@ -21,6 +21,11 @@ function ecpay_twqr_link($params)
     return \WhmcsEcpay\Entry::link('ecpay_twqr', $params);
 }
 
+function ecpay_twqr_refund($params)
+{
+    return \WhmcsEcpay\Entry::refund('ecpay_twqr', $params);
+}
+
 function ecpay_twqr_TransactionInformation(array $params = []): \WHMCS\Billing\Payment\Transaction\Information
 {
     return \WhmcsEcpay\Entry::transactionInformation('ecpay_twqr', $params);
