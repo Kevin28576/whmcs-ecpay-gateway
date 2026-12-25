@@ -211,6 +211,14 @@ final class Module
                     'Type' => 'yesno',
                     'Description' => AdminText::t('於客戶中心的電子發票頁（index.php?m=%s）提供表單，客戶可選擇綠界載具、手機條碼、自然人憑證、捐贈或統一編號，儲存時檢查格式。客戶儲存後，其發票依此選擇開立，不再讀取統一編號、手機條碼、捐贈碼與自然人憑證的欄位。', Config::MODULE),
                 ],
+                'Donees' => [
+                    'FriendlyName' => AdminText::t('捐贈機構'),
+                    'Type' => 'textarea',
+                    'Rows' => '9',
+                    'Cols' => '40',
+                    'Default' => Config::DEFAULT_DONEES,
+                    'Description' => AdminText::t('客戶於客戶中心選擇捐贈時可選的機構。一行一家，格式為「捐贈碼|名稱」，例如 919|創世基金會；格式不符的行不採用。留空時僅顯示捐贈碼輸入欄。'),
+                ],
                 'VerifyCarrier' => [
                     'FriendlyName' => AdminText::t('開立前驗證手機條碼與捐贈碼'),
                     'Type' => 'dropdown',

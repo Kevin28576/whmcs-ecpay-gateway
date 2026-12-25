@@ -72,6 +72,14 @@ final class Config
     public const REFUND_ALLOWANCE = 'allowance';
     public const REFUND_ALLOWANCE_OPTIONS = '紙本折讓,線上折讓';
 
+    /** 「捐贈機構」設定的預設值：一行一家，格式為「捐贈碼|名稱」。 */
+    public const DEFAULT_DONEES = "919|創世基金會\n111|華山基金會\n590|弘道老人福利基金會\n885521|兒童福利聯盟\n"
+        . "8835|善牧基金會\n88432|喜憨兒基金會\n876|心路基金會\n13579|陽光基金會\n7505|聯合勸募";
+    private const DONEE_NAME_MAX = 60;
+
+    /**
+     * @param list<array{code: string, name: string}> $donees 供客戶選擇的捐贈機構
+     */
     private function __construct(
         public readonly string $merchantId,
         public readonly string $hashKey,
@@ -105,6 +113,7 @@ final class Config
         public readonly bool $notifyRefund = false,
         public readonly bool $notifyTracks = false,
         public readonly string $operatorRoles = '',
+        public readonly array $donees = [],
     ) {
     }
 
@@ -166,6 +175,7 @@ final class Config
             notifyRefund: self::flag($values['NotifyRefund'] ?? null),
             notifyTracks: self::flag($values['NotifyTracks'] ?? null),
             operatorRoles: self::string($values[\WhmcsEcpay\Operators::SETTING] ?? null),
+            donees: self::donees($values['Donees'] ?? self::DEFAULT_DONEES),
         );
     }
 
@@ -242,6 +252,28 @@ final class Config
     public static function zeroTaxCode(mixed $value): string
     {
         return preg_match('/\A(7[1-9])/', self::string($value), $match) === 1 ? $match[1] : '';
+    }
+
+    /**
+     * 「捐贈機構」設定的內容。格式不符的行與重複的捐贈碼不採用。
+     *
+     * @return list<array{code: string, name: string}>
+     */
+    private static function donees(mixed $value): array
+    {
+        $donees = [];
+        $codes = [];
+        foreach (preg_split('/\r\n|\r|\n/', self::string($value)) ?: [] as $line) {
+            [$code, $name] = array_map('trim', explode('|', $line, 2) + [1 => '']);
+            $name = Payload::text($name, self::DONEE_NAME_MAX);
+            if ($name === '' || !Buyer::validLoveCode($code) || in_array($code, $codes, true)) {
+                continue;
+            }
+            $codes[] = $code;
+            $donees[] = ['code' => $code, 'name' => $name];
+        }
+
+        return $donees;
     }
 
     private static function string(mixed $value): string

@@ -687,7 +687,7 @@ final class Gateway
     public static function refund(PaymentMethod $method, array $params): array
     {
         if (!$method->supportsRefund()) {
-            return Refund::unsupported();
+            return self::identified(Refund::unsupported(), $params);
         }
 
         try {
@@ -701,15 +701,39 @@ final class Gateway
 
             $text = static fn (string $key): string => is_scalar($params[$key] ?? null) ? (string) $params[$key] : '';
 
-            return $refund->run($text('transid'), $text('amount'), $text('currency'), time());
+            return self::identified($refund->run($text('transid'), $text('amount'), $text('currency'), time()), $params);
         } catch (\Throwable $e) {
-            return [
+            return self::identified([
                 'status' => Refund::ERROR,
                 'rawdata' => [
                     'Result' => '退款時發生錯誤（' . get_class($e) . '）。請至綠界廠商管理後台確認交易狀態，請勿直接重試',
                 ],
-            ];
+            ], $params);
         }
+    }
+
+    /**
+     * 於退款結果加上帳單編號與交易編號，供 Gateway Log 辨識。
+     *
+     * @param array{status: string, rawdata: array<string, string>, transid?: string} $result
+     * @param array<string, mixed>                                                    $params
+     *
+     * @return array{status: string, rawdata: array<string, string>, transid?: string}
+     */
+    private static function identified(array $result, array $params): array
+    {
+        $ids = ['InvoiceId' => $params['invoiceid'] ?? null];
+        if (!isset($result['rawdata']['TradeNo'])) {
+            $ids['TransactionId'] = $params['transid'] ?? null;
+        }
+        foreach ($ids as $name => $value) {
+            $value = is_scalar($value) ? trim((string) $value) : '';
+            if (preg_match('/\A[\x21-\x7E]{1,100}\z/', $value) === 1) {
+                $result['rawdata'][$name] = $value;
+            }
+        }
+
+        return $result;
     }
 
     /**

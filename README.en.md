@@ -456,7 +456,7 @@ With a Merchant check code, and when the notification that credited the transact
 | Shown in WHMCS | Description |
 |---|---|
 | Success | ECPay accepted the refund, and WHMCS records a refund transaction. |
-| Declined | No money moved. The reason and the reply from ECPay are recorded in the Gateway Log. |
+| Declined | No money moved. The reason, the invoice ID, the transaction ID and the reply from ECPay are recorded in the Gateway Log. |
 | Error: no definite reply from ECPay | The request was sent, but the connection was interrupted or timed out; the refund may have succeeded. See the description below. |
 | Error: the refund request was not sent | The server could not connect to ECPay (the host could not be resolved, the connection was refused, certificate verification failed, or cURL is not installed). No money moved; retry directly after the problem is resolved. |
 
@@ -1011,6 +1011,7 @@ Automatic issuing requires the WHMCS system cron to run normally.
 | Field name for the tax ID (統一編號的欄位名稱) | Optional. The field name of a field in "Custom Client Fields". When blank, the Tax ID field of the client profile is used. |
 | Field name for the mobile barcode (手機條碼的欄位名稱), Field name for the donation code (捐贈碼的欄位名稱), Field name for the citizen digital certificate (自然人憑證的欄位名稱) | Optional. The field name of a field in "Custom Client Fields". When blank, nothing is read from that field. |
 | Allow clients to choose the issuing method in the client area (客戶可於客戶中心選擇開立方式) | Provides a form in the client area where clients choose a carrier, a donation or a tax ID. See [Client choice of issuing method](#client-choice-of-issuing-method). |
+| Donation recipients (捐贈機構) | The organisations offered when a client chooses to donate. One per line in the format `donation code\|name`; 9 organisations by default. Lines in any other format and duplicate donation codes are ignored. When blank, only the donation code field is shown. |
 | Verify mobile barcodes and donation codes before issuing (開立前驗證手機條碼與捐贈碼) | "Do not verify", "Use the ECPay carrier when not found" or "Mark as Failed when not found". See [Buyer details](#buyer-details). |
 | Process e-invoices automatically after refunds (退款後自動處理發票) | "Do not process automatically" (the default), "Void when possible; otherwise issue an allowance" or "Always issue an allowance". See [E-invoices after a refund](#e-invoices-after-a-refund). |
 | Automatic allowance method (自動折讓的方式) | Automatic allowances after a refund use Paper allowance (the default) or Online allowance. |
@@ -1198,20 +1199,22 @@ E-invoice data is provided to users who can operate the client account; the modu
 
 ### Client choice of issuing method
 
-With "Allow clients to choose the issuing method in the client area" checked, the e-invoice page of the client area (`index.php?m=ecpay_invoice`) shows a form where the client chooses one of the following:
+With "Allow clients to choose the issuing method in the client area" checked, the e-invoice page of the client area (`index.php?m=ecpay_invoice`) shows a form. The client chooses the purpose first and then fills in the fields for that purpose:
 
-| Issuing method | Content to enter |
+| Purpose | Content to enter |
 |---|---|
-| ECPay e-invoice carrier | None. |
-| Mobile barcode carrier | The mobile barcode. |
-| Citizen digital certificate carrier | The citizen digital certificate barcode. |
-| Donation | The donation code. |
-| Tax ID | The tax ID; a buyer name may also be entered (up to 60 characters). When it is blank, the Company Name is used, or the client name when the Company Name is also blank. |
+| Personal: ECPay e-invoice carrier | None. |
+| Personal: mobile barcode carrier | The mobile barcode. |
+| Personal: citizen digital certificate carrier | The citizen digital certificate barcode. |
+| Donation | An organisation from the list in "Donation recipients", or "Another organisation" with its donation code. |
+| Company | The tax ID; a buyer name may also be entered (up to 60 characters). When it is blank, the Company Name is used, or the client name when the Company Name is also blank. |
 
+- Only the content of the chosen purpose is saved; the fields of the other purposes are ignored. No organisation is selected in advance, and nothing is saved until one is chosen. With JavaScript disabled, all fields are shown and the form can still be saved.
+- The default list in "Donation recipients" uses the donation codes published on the website of each organisation. Check them with the Ministry of Finance or ECPay before use, and update the setting when an organisation changes its code. Saved choices do not change with the list.
 - The format is checked on saving, with the same rules as in [Buyer details](#buyer-details). When "Verify mobile barcodes and donation codes before issuing" is enabled, ECPay is also queried before saving to check that the mobile barcode or donation code exists, and nothing is saved when no data is found. Each client is limited to 5 queries within 10 minutes; when the limit is exceeded or ECPay cannot respond, only the format is checked.
 - Once a client has saved a choice, the e-invoices of the client are issued accordingly, and the Tax ID field and the "Custom Client Fields" fields are no longer read. Clients who have not saved a choice still follow the rules in [Buyer details](#buyer-details).
 - A change applies from the next e-invoice. Queued and Failed records read the choice in effect at the time they are actually issued; issued e-invoices are not affected and are [voided and reissued](#admin-page) by an administrator when a change is needed.
-- When the tax ID is chosen and the client profile has an address, the e-invoice is marked for printing (`Print=1`).
+- When Company is chosen and the client profile has an address, the e-invoice is marked for printing (`Print=1`).
 - When only this setting is checked and "Show e-invoices in the client area" is not, the page shows only the form; the page is still added to the Billing menu.
 - Administrators can set or clear the issuing method for a client on the e-invoice admin page, which also shows the buyer type that the next e-invoice of the client will use. The admin area checks the format only and does not query ECPay. Changes are recorded in the Activity Log, and the entry contains only the client ID and the kind of issuing method. After the issuing method is cleared, the client follows the rules in [Buyer details](#buyer-details) again.
 - When a client is deleted in WHMCS, the module deletes the stored issuing method of the client through the `PreDeleteClient` hook. Setting a client to Closed does not delete it. For the other data, see [Data when a client is deleted](#data-when-a-client-is-deleted).

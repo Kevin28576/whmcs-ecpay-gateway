@@ -14,6 +14,8 @@ if (!defined('WHMCS')) {
 /**
  * 客戶中心的發票開立方式表單。
  *
+ * 先選擇用途（個人、公司、捐贈），再填寫該用途的欄位；僅採用所選用途的欄位。
+ * 由機構選單選擇的捐贈碼以設定的清單為準。
  * 儲存前檢查格式；啟用載具驗證時，另向綠界確認手機條碼與捐贈碼存在。
  * 綠界無法回應或該客戶的驗證次數已達上限時，僅檢查格式。
  *
@@ -26,7 +28,15 @@ final class ChoiceForm
     public const TOKEN = 'ecpay_token';
     public const SAVE = 'choice';
 
-    /** 各開立方式對應的表單欄位名稱。 */
+    /** 發票用途。個人再依存放方式決定開立方式，公司與捐贈各對應一種。 */
+    private const PERSONAL = 'personal';
+    private const USES = [self::PERSONAL, Buyer::COMPANY, Buyer::DONATION];
+    private const CARRIERS = [Buyer::MEMBER, Buyer::MOBILE, Buyer::CITIZEN];
+
+    /** 機構選單中「其他機構」的值。 */
+    private const OTHER = 'other';
+
+    /** 各開立方式對應的輸入欄名稱。 */
     private const FIELDS = [
         Buyer::MOBILE => 'barcode',
         Buyer::CITIZEN => 'certificate',
@@ -34,11 +44,11 @@ final class ChoiceForm
         Buyer::COMPANY => 'tax_id',
     ];
 
-    private const LENGTHS = [
-        Buyer::MOBILE => 8,
-        Buyer::CITIZEN => 16,
-        Buyer::DONATION => 7,
-        Buyer::COMPANY => 8,
+    /** 樣板使用的文字，對應 Lang 的 choice_ 項目。 */
+    private const TEXTS = [
+        'intro', 'use', 'carrier', 'member_hint', 'barcode', 'barcode_hint', 'certificate', 'certificate_hint',
+        'tax_id', 'tax_id_hint', 'invoice_title', 'title_hint', 'donee', 'donee_empty', 'love_code', 'love_code_hint',
+        'donation_hint', 'save',
     ];
 
     /**
@@ -68,39 +78,49 @@ final class ChoiceForm
         $notice = null;
         $entered = null;
         if (($post[self::ACTION] ?? '') === self::SAVE) {
-            $entered = [
-                'kind' => $post['kind'] ?? '',
-                'value' => $post[self::FIELDS[$post['kind'] ?? ''] ?? ''] ?? '',
-                'title' => $post['title'] ?? '',
-            ];
-            $error = $this->save($clientId, $post[self::TOKEN] ?? '', $entered, $now);
+            $error = $this->save($clientId, $post, $now);
             $notice = [
                 'ok' => $error === null,
                 'message' => Lang::get($locale, $error === null ? 'choice_saved' : 'choice_error_' . $error),
             ];
-            if ($error === null) {
-                $entered = null;
+            if ($error !== null) {
+                $entered = $post;
             }
         }
 
-        $shown = $entered ?? $this->choices->find($clientId) ?? ['kind' => Buyer::MEMBER, 'value' => '', 'title' => ''];
-        if (!in_array($shown['kind'], Choices::KINDS, true)) {
-            $shown['kind'] = Buyer::MEMBER;
+        $shown = $entered ?? $this->stored($clientId);
+        $use = in_array($shown['use'] ?? '', self::USES, true) ? $shown['use'] : self::PERSONAL;
+        $carrier = in_array($shown['carrier'] ?? '', self::CARRIERS, true) ? $shown['carrier'] : Buyer::MEMBER;
+        $donee = $shown['donee'] ?? '';
+
+        $uses = [];
+        foreach (self::USES as $value) {
+            $uses[] = ['value' => $value, 'label' => Lang::get($locale, 'choice_use_' . $value), 'selected' => $value === $use];
+        }
+        $carriers = [];
+        foreach (self::CARRIERS as $value) {
+            $carriers[] = ['value' => $value, 'label' => Lang::get($locale, 'invoice_buyer_' . $value), 'selected' => $value === $carrier];
+        }
+        $donees = [];
+        foreach ($this->config->donees as $item) {
+            $donees[] = [
+                'value' => $item['code'],
+                'label' => $item['name'] . '（' . $item['code'] . '）',
+                'selected' => $item['code'] === $donee,
+            ];
+        }
+        if ($donees !== []) {
+            $donees[] = ['value' => self::OTHER, 'label' => Lang::get($locale, 'choice_donee_other'), 'selected' => $donee === self::OTHER];
         }
 
-        $options = [];
-        foreach (Choices::KINDS as $kind) {
-            $options[] = [
-                'kind' => $kind,
-                'label' => Lang::get($locale, 'invoice_buyer_' . $kind),
-                'hint' => Lang::get($locale, 'choice_' . $kind . '_hint'),
-                'field' => self::FIELDS[$kind] ?? '',
-                'fieldLabel' => isset(self::FIELDS[$kind]) ? Lang::get($locale, 'choice_field_' . $kind) : '',
-                'maxlength' => self::LENGTHS[$kind] ?? 0,
-                'value' => $kind === $shown['kind'] ? $shown['value'] : '',
-                'selected' => $kind === $shown['kind'],
-                'withTitle' => $kind === Buyer::COMPANY,
-            ];
+        $values = [];
+        foreach ([...array_values(self::FIELDS), 'title'] as $field) {
+            $values[$field] = $shown[$field] ?? '';
+        }
+
+        $text = ['heading' => Lang::get($locale, 'choice_title')];
+        foreach (self::TEXTS as $key) {
+            $text[$key] = Lang::get($locale, 'choice_' . $key);
         }
 
         return [
@@ -109,30 +129,81 @@ final class ChoiceForm
             'actionValue' => self::SAVE,
             'tokenName' => self::TOKEN,
             'token' => $this->token($clientId),
-            'options' => $options,
-            'title' => $shown['kind'] === Buyer::COMPANY ? $shown['title'] : '',
+            'uses' => $uses,
+            'carriers' => $carriers,
+            'donees' => $donees,
+            'values' => $values,
             'notice' => $notice,
-            'text' => [
-                'heading' => Lang::get($locale, 'choice_title'),
-                'intro' => Lang::get($locale, 'choice_intro'),
-                'titleLabel' => Lang::get($locale, 'choice_field_title'),
-                'save' => Lang::get($locale, 'choice_save'),
-            ],
+            'text' => $text,
         ];
     }
 
     /**
-     * @param array{kind: string, value: string, title: string} $entered
+     * 已儲存的選擇於表單各欄位的內容。
+     *
+     * @return array<string, string>
+     */
+    private function stored(int $clientId): array
+    {
+        $choice = $this->choices->find($clientId);
+        if ($choice === null) {
+            return [];
+        }
+
+        $kind = $choice['kind'];
+        if ($kind === Buyer::DONATION && in_array($choice['value'], array_column($this->config->donees, 'code'), true)) {
+            return ['use' => $kind, 'donee' => $choice['value']];
+        }
+
+        return [
+            'use' => in_array($kind, self::CARRIERS, true) ? self::PERSONAL : $kind,
+            'carrier' => $kind,
+            'donee' => $kind === Buyer::DONATION ? self::OTHER : '',
+            'title' => $choice['title'],
+        ] + (isset(self::FIELDS[$kind]) ? [self::FIELDS[$kind] => $choice['value']] : []);
+    }
+
+    /**
+     * 依用途取得開立方式與內容。其他用途的欄位不採用。
+     *
+     * @param array<string, string> $post
+     *
+     * @return array{kind: string, value: string, title: string}|string 無法儲存時回傳原因的代碼
+     */
+    private function chosen(array $post): array|string
+    {
+        $use = $post['use'] ?? '';
+        $kind = $use === self::PERSONAL ? $post['carrier'] ?? '' : $use;
+        if (!in_array($kind, $use === self::PERSONAL ? self::CARRIERS : self::USES, true)) {
+            return 'kind';
+        }
+
+        $value = $post[self::FIELDS[$kind] ?? ''] ?? '';
+        if ($kind === Buyer::DONATION && $this->config->donees !== []) {
+            $donee = $post['donee'] ?? '';
+            if ($donee !== self::OTHER) {
+                if (!in_array($donee, array_column($this->config->donees, 'code'), true)) {
+                    return 'donee';
+                }
+                $value = $donee;
+            }
+        }
+
+        return Choices::normalize($kind, $value, $post['title'] ?? '');
+    }
+
+    /**
+     * @param array<string, string> $post
      *
      * @return string|null 未儲存時回傳原因的代碼
      */
-    private function save(int $clientId, string $token, array $entered, int $now): ?string
+    private function save(int $clientId, array $post, int $now): ?string
     {
-        if (!hash_equals($this->token($clientId), $token)) {
+        if (!hash_equals($this->token($clientId), $post[self::TOKEN] ?? '')) {
             return 'token';
         }
 
-        $choice = Choices::normalize($entered['kind'], $entered['value'], $entered['title']);
+        $choice = $this->chosen($post);
         if (is_string($choice)) {
             return $choice;
         }
