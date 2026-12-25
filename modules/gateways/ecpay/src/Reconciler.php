@@ -53,10 +53,11 @@ final class Reconciler
     private const RESULT_MISMATCH = 'mismatch';
     private const RESULT_NO_INVOICE = 'no_invoice';
     private const RESULT_CLOSED = 'closed';
+    private const RESULT_OTHER_GATEWAY = 'other_gateway';
     private const RESULT_ERROR = 'error';
 
     /** 僅處理這些狀態的帳單，其他狀態交由人工確認。 */
-    private const OPEN_INVOICE_STATUSES = ['unpaid', 'payment pending'];
+    public const OPEN_INVOICE_STATUSES = ['unpaid', 'payment pending'];
 
     /** 本輪是否遭綠界限制查詢頻率。 */
     private bool $rateLimited = false;
@@ -275,13 +276,14 @@ final class Reconciler
             self::RESULT_BUSY => AdminText::t('綠界回報已付款，另一個程序正在入帳，請稍後重新整理。'),
             self::RESULT_MISMATCH => AdminText::t('綠界回報已付款，但帳單編號、付款方式或金額與交易紀錄不符，未入帳，需人工確認。'),
             self::RESULT_NO_INVOICE => AdminText::t('綠界回報已付款，但查無帳單或帳單非新臺幣，未入帳，需人工確認。'),
-            self::RESULT_CLOSED => AdminText::t('綠界回報已付款，但帳單非 Unpaid 狀態，未入帳。請確認是否已以其他方式收款，避免重複入帳。'),
+            self::RESULT_CLOSED => AdminText::t('綠界回報已付款，但帳單不是 Unpaid 狀態，未入帳。請確認是否已以其他方式收款，避免重複入帳。'),
+            self::RESULT_OTHER_GATEWAY => AdminText::t('綠界回報已付款，但帳單未指定此付款方式。測試模式僅入帳指定此付款方式的帳單，未入帳。'),
             default => AdminText::t('綠界回報已付款，但入帳時發生錯誤，詳見 Gateway Log。'),
         };
     }
 
     /**
-     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int} $row
+     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int, base: string} $row
      * @param array<string, string> $data 已驗證的查詢結果
      */
     private function apply(array $row, array $data, int $now): void
@@ -311,7 +313,7 @@ final class Reconciler
     }
 
     /**
-     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int} $row
+     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int, base: string} $row
      * @param array<string, string> $data
      *
      * @return string 本類別的 RESULT_ 常數之一
@@ -330,7 +332,7 @@ final class Reconciler
             || preg_match('/\A[1-9][0-9]{0,8}\z/', $amount) !== 1
             || preg_match('/\A[0-9A-Za-z_]{1,50}\z/', $paymentType) !== 1
             || (int) $amount !== $row['amount']
-            || ($data['CustomField3'] ?? '') !== ($row['base'] ?? '')
+            || ($data['CustomField3'] ?? '') !== $row['base']
         ) {
             $this->store->scheduleCheck($row['merchantTradeNo'], null);
             $this->log($row, $data, '補查：綠界回報已付款，但內容與交易紀錄不符，未入帳，需人工確認');
@@ -347,8 +349,8 @@ final class Reconciler
         }
 
         // 外幣帳單換算收款的訂單帶有帳單幣別金額，帳單幣別須與其相符。
-        $base = BaseAmount::parse($row['base'] ?? '');
-        if (($row['base'] ?? '') !== '' && $base === null) {
+        $base = BaseAmount::parse($row['base']);
+        if ($row['base'] !== '' && $base === null) {
             $this->store->scheduleCheck($row['merchantTradeNo'], null);
             $this->log($row, $data, '補查：綠界回報已付款，但交易紀錄的帳單幣別金額無法辨識，未入帳，需人工確認');
             $this->alert(Alerts::UNBOOKED, '向綠界查詢訂單的結果為已付款，但交易紀錄的帳單幣別金額無法辨識，款項未入帳。', $row, $data, $now);
@@ -365,11 +367,19 @@ final class Reconciler
             return self::RESULT_NO_INVOICE;
         }
 
+        // 測試特店為公開共用：測試模式僅入帳仍指定本付款方式的帳單。
+        if ($this->settings->testMode && $this->store->invoiceGateway($row['invoiceId']) !== $module) {
+            $this->store->scheduleCheck($row['merchantTradeNo'], null);
+            $this->log($row, $data, '補查：測試模式僅處理指定本付款方式的帳單，未入帳');
+
+            return self::RESULT_OTHER_GATEWAY;
+        }
+
         // 帳單可能已由人工處理，避免重複收款。
         if (!in_array(strtolower($invoice['status']), self::OPEN_INVOICE_STATUSES, true)) {
             $this->store->scheduleCheck($row['merchantTradeNo'], null);
-            $this->log($row, $data, '補查：綠界回報已付款，但帳單 #' . $row['invoiceId'] . ' 非 Unpaid 狀態，未入帳，需人工確認');
-            $this->alert(Alerts::UNBOOKED, '向綠界查詢訂單的結果為已付款，但帳單非 Unpaid 狀態，款項未入帳。請確認是否已以其他方式收款。', $row, $data, $now);
+            $this->log($row, $data, '補查：綠界回報已付款，但帳單 #' . $row['invoiceId'] . ' 不是 Unpaid 狀態，未入帳，需人工確認');
+            $this->alert(Alerts::UNBOOKED, '向綠界查詢訂單的結果為已付款，但帳單不是 Unpaid 狀態，款項未入帳。請確認是否已以其他方式收款。', $row, $data, $now);
 
             return self::RESULT_CLOSED;
         }
@@ -434,7 +444,7 @@ final class Reconciler
     }
 
     /**
-     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int} $row
+     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int, base: string} $row
      * @param array<string, string> $data
      */
     private function alert(string $event, string $message, array $row, array $data, int $now): void
@@ -456,7 +466,7 @@ final class Reconciler
     }
 
     /**
-     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int} $row
+     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int, base: string} $row
      */
     private function next(array $row, int $now): ?int
     {
@@ -466,7 +476,7 @@ final class Reconciler
     }
 
     /**
-     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int} $row
+     * @param array{merchantTradeNo: string, invoiceId: int, status: string, amount: int, createdAt: int, expireAt: ?int, checks: int, base: string} $row
      * @param array<string, string> $data
      */
     private function log(array $row, array $data, string $status): void

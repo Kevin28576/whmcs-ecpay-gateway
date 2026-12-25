@@ -21,14 +21,16 @@ final class AdminPanel
     public const TOKEN_PARAM = 'ecpay_token';
 
     /** 同一筆交易兩次重寄的最短間隔（秒）。 */
-    public const RESEND_SECONDS = 300;
+    public const RESEND_SECONDS = InfoResend::SECONDS;
 
-    public const STATE_PREFIX = 'resend:';
+    public const STATE_PREFIX = InfoResend::STATE_PREFIX;
 
     private const MAX_ROWS = 20;
 
     /** @var array<string, array{settings: Settings, ledger: Ledger}|null> */
     private array $gateways = [];
+
+    private ?InfoResend $resender = null;
 
     /**
      * @param \Closure(string): (array{settings: Settings, ledger: Ledger}|null) $gateway    依模組名稱取得設定；未啟用時回傳 null
@@ -80,11 +82,14 @@ final class AdminPanel
             $sessionId = (string) session_id();
             $adminId = is_scalar($_SESSION['adminid'] ?? null) ? (string) $_SESSION['adminid'] : '';
 
+            // 目前的管理員不在總覽模組設定的可執行操作的角色之內時，不提供查詢與重寄。
+            $permitted = Operators::forOverview()->allowed();
+
             return (new self(
                 $store,
                 $gateway,
                 new EcpayApi(new CurlHttpClient()),
-                $sessionId === '' || $adminId === '' ? '' : $sessionId . '|' . $adminId,
+                !$permitted || $sessionId === '' || $adminId === '' ? '' : $sessionId . '|' . $adminId,
                 new WhmcsMailer(),
                 StateStore::fromWhmcs()
             ))->html($invoiceId, $_GET, $now);
@@ -133,23 +138,23 @@ final class AdminPanel
         }
 
         $html = '<div class="ecpay-admin-panel" style="margin:15px 0;text-align:left">';
-        $html .= '<h3 style="font-size:15px;margin:0 0 8px">' . AdminText::t('綠界 ECPay 交易紀錄') . '</h3>';
+        $html .= '<h2>' . AdminText::t('綠界 ECPay 交易紀錄') . '</h2>';
         if ($notice !== '') {
-            $html .= '<div class="alert alert-info" style="margin-bottom:8px">' . Checkout::e($notice) . '</div>';
+            $html .= AdminUi::box(AdminUi::INFO, '', Checkout::e($notice));
         }
-        $html .= '<table class="table table-condensed table-striped" style="width:100%"><thead><tr>'
+        $html .= AdminUi::TABLE_OPEN . '<tr>'
             . '<th>' . AdminText::t('交易編號') . '</th>'
             . '<th>' . AdminText::t('付款方式') . '</th>'
             . '<th>' . AdminText::t('金額') . '</th>'
             . '<th>' . AdminText::t('狀態') . '</th>'
             . '<th>' . AdminText::t('繳費資訊與付款明細') . '</th>'
             . '<th>' . AdminText::t('時間') . '</th><th></th>'
-            . '</tr></thead><tbody>';
+            . '</tr>';
         foreach ($trades as $trade) {
             $html .= $this->row($invoiceId, $trade, $now);
         }
-        $html .= '</tbody></table>';
-        $html .= '<p class="text-muted small">'
+        $html .= AdminUi::TABLE_CLOSE;
+        $html .= '<p>'
             . AdminText::t('時間為臺灣時間。「向綠界查詢」即時查詢該筆訂單，確認已付款且帳單編號、付款方式、金額相符即入帳。「重寄繳費資訊」將該筆交易的繳費資訊再寄給客戶一次。')
             . '</p>';
         $html .= '</div>';
@@ -216,99 +221,40 @@ final class AdminPanel
         }
 
         $gateway = $this->gatewayFor((string) $trade['gateway']);
-        $kind = $this->resendKind($trade, $now);
-        if ($gateway === null || $kind === null) {
+        if ($gateway === null || $this->resendKind($trade, $now) === null) {
             return AdminText::t('此交易沒有可寄送的繳費資訊，未寄送。');
         }
 
-        $settings = $gateway['settings'];
-        $expected = $this->token($settings, $invoiceId, $merchantTradeNo, self::RESEND_PARAM);
+        $expected = $this->token($gateway['settings'], $invoiceId, $merchantTradeNo, self::RESEND_PARAM);
         if ($expected === null || !hash_equals($expected, $token)) {
             return AdminText::t('重寄連結已失效，請重新整理頁面後再試。');
         }
-        if (!$settings->isConfigured() || !$settings->canRecord()) {
-            return AdminText::t('此付款方式尚未完成設定，未寄送。');
-        }
 
-        $prefix = AdminText::t('交易 %s：', $merchantTradeNo);
-        try {
-            $clientId = Reminder::payer(
-                $settings,
-                $this->store,
-                ['merchantTradeNo' => $merchantTradeNo, 'invoiceId' => $invoiceId],
-                $now
-            );
-            if ($clientId === null) {
-                return $prefix . AdminText::t('帳單已非 Unpaid 狀態，或此筆已不是帳單頁顯示的繳費資訊，未寄送。');
-            }
-
-            $name = self::STATE_PREFIX . $merchantTradeNo;
-            $last = $this->state?->get($name);
-            if ($last !== null && ctype_digit($last) && $now - (int) $last < self::RESEND_SECONDS && $now >= (int) $last) {
-                return $prefix . AdminText::t('繳費資訊已於 %1$s 寄送，%2$d 分鐘內不重複寄送。', self::time((int) $last), (int) (self::RESEND_SECONDS / 60));
-            }
-            // 信件內容維持繁體中文。
-            $mail = AdminText::with(AdminText::ZH, fn (): ?array => PaymentInfo::mailFor(
-                $settings,
-                $this->store,
-                $kind,
-                $trade['info'],
-                $invoiceId,
-                (int) $trade['amount'],
-                (int) $trade['expireAt'],
-                $clientId
-            ));
-            $sent = $mail !== null && $this->mailer !== null
-                && $this->mailer->sendInvoiceMail($invoiceId, $mail['subject'], $mail['html']);
-            if ($sent) {
-                $this->state?->put($name, (string) $now, $now);
-            }
-        } catch (\Throwable) {
-            $sent = false;
-        }
-
-        try {
-            $gateway['ledger']->log(
-                ['MerchantTradeNo' => $merchantTradeNo, 'InvoiceID' => (string) $invoiceId],
-                $sent
-                    ? '重寄繳費資訊：帳單 #' . $invoiceId . ' 已寄送'
-                    : '重寄繳費資訊：帳單 #' . $invoiceId . ' 信件未寄出'
-            );
-        } catch (\Throwable) {
-            // 紀錄寫入失敗不影響結果
-        }
-
-        return $prefix . ($sent ? AdminText::t('繳費資訊已寄送給客戶。') : AdminText::t('信件未能寄出，請確認 WHMCS 的郵件設定。'));
+        return $this->resender()->send(['invoiceId' => $invoiceId] + $trade, $now)['message'];
     }
 
     /**
-     * 交易為已取號、尚未逾期的 ATM、超商代碼或超商條碼時，回傳其付款方式。
+     * 可由目前的管理員重寄繳費資訊的交易，回傳其付款方式。
      *
      * @param array<string, mixed> $trade
      */
     private function resendKind(array $trade, int $now): ?PaymentMethod
     {
-        if ($this->sessionKey === ''
-            || $this->mailer === null
-            || $trade['status'] !== TradeStore::STATUS_PENDING
-            || $trade['info'] === []
-            || $trade['expireAt'] === null
-            || $trade['expireAt'] <= $now
-        ) {
-            return null;
-        }
+        return $this->sessionKey === '' || $this->mailer === null ? null : InfoResend::kind($trade, $now);
+    }
 
-        try {
-            $kind = PaymentMethod::fromModule((string) $trade['gateway'])->infoKind((string) $trade['paymentType']);
-        } catch (\Throwable) {
-            return null;
-        }
-
-        return $kind !== null && $kind->hasPaymentInfo() ? $kind : null;
+    private function resender(): InfoResend
+    {
+        return $this->resender ??= new InfoResend(
+            $this->store,
+            fn (string $module): ?array => $this->gatewayFor($module),
+            $this->mailer,
+            $this->state
+        );
     }
 
     /**
-     * @param array{merchantTradeNo: string, gateway: string, merchantId: string, tradeNo: string, amount: int, paymentType: string, status: string, info: array<string, string>, expireAt: ?int, createdAt: int, updatedAt: int, nextCheckAt: ?int, details: array<string, string>, simulated: bool, paidAt: ?int, refundPending: bool} $trade
+     * @param array{merchantTradeNo: string, gateway: string, merchantId: string, tradeNo: string, amount: int, paymentType: string, status: string, info: array<string, string>, expireAt: ?int, createdAt: int, updatedAt: int, nextCheckAt: ?int, details: array<string, string>, simulated: bool, paidAt: ?int, refundPending: bool, base: string} $trade
      */
     private function row(int $invoiceId, array $trade, int $now): string
     {
@@ -322,12 +268,12 @@ final class AdminPanel
 
         $numbers = [Checkout::e($trade['merchantTradeNo'])];
         if ($trade['tradeNo'] !== '') {
-            $numbers[] = '<span class="text-muted">' . AdminText::t('綠界 %s', Checkout::e($trade['tradeNo'])) . '</span>';
+            $numbers[] = '<span class="textgrey">' . AdminText::t('綠界 %s', Checkout::e($trade['tradeNo'])) . '</span>';
         }
 
         $methods = [Checkout::e($label)];
         if ($trade['paymentType'] !== '') {
-            $methods[] = '<span class="text-muted">' . Checkout::e($trade['paymentType']) . '</span>';
+            $methods[] = '<span class="textgrey">' . Checkout::e($trade['paymentType']) . '</span>';
         }
 
         $times = [AdminText::t('建立 %s', self::time($trade['createdAt']))];
@@ -355,16 +301,16 @@ final class AdminPanel
                 $url = 'invoices.php?action=edit&id=' . $invoiceId
                     . '&' . $param . '=' . rawurlencode($trade['merchantTradeNo'])
                     . '&' . self::TOKEN_PARAM . '=' . $token;
-                $actions[] = '<a class="btn btn-default btn-xs" href="' . Checkout::e($url) . '">' . Checkout::e($text) . '</a>';
+                $actions[] = '<a class="btn btn-default btn-sm" href="' . Checkout::e($url) . '">' . Checkout::e($text) . '</a>';
             }
         }
 
         return '<tr>'
-            . '<td>' . implode('<br>', $numbers) . '</td>'
+            . '<td' . AdminUi::LEFT . '>' . implode('<br>', $numbers) . '</td>'
             . '<td>' . implode('<br>', $methods) . '</td>'
-            . '<td>NT$ ' . number_format($trade['amount']) . self::baseNote($trade['base'] ?? '') . '</td>'
+            . '<td>NT$ ' . number_format($trade['amount']) . self::baseNote($trade['base']) . '</td>'
             . '<td>' . Checkout::e(self::status($trade, $method, $now)) . '</td>'
-            . '<td>' . implode('<br>', array_map([Checkout::class, 'e'], self::facts($trade))) . '</td>'
+            . '<td' . AdminUi::LEFT . '>' . implode('<br>', array_map([Checkout::class, 'e'], self::facts($trade))) . '</td>'
             . '<td>' . implode('<br>', array_map([Checkout::class, 'e'], $times)) . '</td>'
             . '<td>' . implode(' ', $actions) . '</td>'
             . '</tr>';
@@ -380,9 +326,6 @@ final class AdminPanel
             && in_array($trade['status'], [TradeStore::STATUS_CREATED, TradeStore::STATUS_PENDING], true);
     }
 
-    /**
-     * @param array<string, mixed> $trade
-     */
     /** 外幣帳單換算收款的交易，於金額下方列出帳單幣別的金額。 */
     private static function baseNote(string $field): string
     {
@@ -391,7 +334,12 @@ final class AdminPanel
         return $base === null ? '' : '<br><small>' . Checkout::e($base->label()) . '</small>';
     }
 
-    private static function status(array $trade, ?PaymentMethod $method, int $now): string
+    /**
+     * 交易狀態的顯示文字。
+     *
+     * @param array<string, mixed> $trade TradeStore::tradesForInvoice() 的單筆交易
+     */
+    public static function status(array $trade, ?PaymentMethod $method, int $now): string
     {
         $kind = $method?->infoKind((string) $trade['paymentType']);
 
@@ -427,7 +375,7 @@ final class AdminPanel
         $facts = [];
 
         if (isset($info['BankCode'], $info['vAccount'])) {
-            $facts[] = AdminText::t('銀行代碼 %1$s　帳號 %2$s', (string) $info['BankCode'], (string) $info['vAccount']);
+            $facts[] = AdminText::t('銀行代碼 %1$s　帳號 %2$s', Banks::label((string) $info['BankCode'], AdminText::current()), (string) $info['vAccount']);
         }
         if (isset($info['PaymentNo'])) {
             $facts[] = AdminText::t('繳費代碼 %s', (string) $info['PaymentNo']);

@@ -132,6 +132,20 @@ final class Entry
     }
 
     /**
+     * 繳費信件中的超商條碼圖片。
+     *
+     * @return void
+     */
+    public static function barcodeImage()
+    {
+        if (self::supported()) {
+            BarcodeImage::serve();
+        }
+
+        self::unsupported();
+    }
+
+    /**
      * 排程工作：漏接通知的查詢、繳費期限提醒與每日對帳。
      *
      * @return void
@@ -144,6 +158,24 @@ final class Entry
 
         self::inSourceLanguage(static function () use ($now) {
             Cron::run($now);
+        });
+    }
+
+    /**
+     * PreDeleteClient hook：清除該客戶交易紀錄中的繳費資訊與付款明細。
+     *
+     * @param mixed $vars
+     *
+     * @return void
+     */
+    public static function clientDeleted($vars)
+    {
+        if (!self::supported() || !is_array($vars)) {
+            return;
+        }
+
+        self::inSourceLanguage(static function () use ($vars) {
+            Retention::clientDeleted($vars);
         });
     }
 
@@ -173,14 +205,16 @@ final class Entry
     public static function overview($vars)
     {
         if (!self::supported()) {
-            return '<div class="alert alert-warning">' . htmlspecialchars(self::requirement(), ENT_QUOTES, 'UTF-8') . '</div>';
+            return '<div class="errorbox">' . htmlspecialchars(self::requirement(), ENT_QUOTES, 'UTF-8') . '</div>';
         }
 
-        return Overview::render(is_array($vars) ? $vars : [], $_GET, time());
+        $raw = file_get_contents('php://input');
+
+        return Overview::render(is_array($vars) ? $vars : [], $_GET, time(), $_POST, is_string($raw) ? $raw : '');
     }
 
     /**
-     * 總覽 addon 模組的排程工作：寄送每日摘要。
+     * 總覽 addon 模組的排程工作：寄送每日摘要與月結報表，並依設定查詢新版本。
      *
      * @return void
      */
@@ -196,6 +230,28 @@ final class Entry
             });
         } catch (\Throwable $e) {
             self::logError('digest', $e);
+        }
+
+        try {
+            self::inSourceLanguage(static function () {
+                MonthlyNotice::runFromWhmcs(time());
+            });
+        } catch (\Throwable $e) {
+            self::logError('monthly report', $e);
+        }
+
+        try {
+            self::inSourceLanguage(static function () {
+                PaidNotice::runFromWhmcs(time());
+            });
+        } catch (\Throwable $e) {
+            self::logError('paid notice', $e);
+        }
+
+        try {
+            UpdateCheck::runFromWhmcs(time());
+        } catch (\Throwable $e) {
+            self::logError('update check', $e);
         }
     }
 
@@ -386,7 +442,7 @@ final class Entry
     public static function invoiceOutput($vars)
     {
         if (!self::supported()) {
-            return '<div class="alert alert-warning">' . htmlspecialchars(self::requirement(), ENT_QUOTES, 'UTF-8') . '</div>';
+            return '<div class="errorbox">' . htmlspecialchars(self::requirement(), ENT_QUOTES, 'UTF-8') . '</div>';
         }
 
         return Invoice\Module::output(is_array($vars) ? $vars : [], $_GET, $_POST, time());

@@ -22,6 +22,14 @@ final class TradeStore
 {
     public const TABLE = 'mod_ecpay_trades';
 
+    /** 資料表的欄位與索引，供診斷報告檢查資料表結構。索引僅建立於 MySQL 與 MariaDB。 */
+    public const COLUMNS = [
+        'merchant_trade_no', 'invoice_id', 'gateway', 'merchant_id', 'trade_no', 'trade_amt', 'payment_type', 'status',
+        'info', 'expire_at', 'created_at', 'updated_at', 'next_check_at', 'checks', 'refund_hold', 'details', 'mailed_at',
+        'barcode', 'refund_pending', 'reminded_at', 'simulated_at', 'paid_at', 'base_amount',
+    ];
+    public const INDEXES = ['PRIMARY', 'idx_invoice', 'idx_trade', 'idx_check'];
+
     /** 已產生付款表單，尚未收到通知 */
     public const STATUS_CREATED = 'created';
     /** 已取號（或已送出無卡分期申請），尚未付款 */
@@ -47,6 +55,21 @@ final class TradeStore
 
     private bool $tableReady = false;
 
+    /** 交易搜尋的字串長度上限，即特店交易編號的長度上限。 */
+    public const SEARCH_MAX = 20;
+
+    /** 交易清單的篩選條件。 */
+    public const LIST_ALL = 'all';
+    public const LIST_OPEN = 'open';
+    public const LIST_EXPIRED = 'expired';
+    public const LIST_PAID = 'paid';
+    public const LIST_PROCESSING = 'processing';
+    public const LIST_REFUND = 'refund';
+
+    public const LISTS = [
+        self::LIST_ALL, self::LIST_OPEN, self::LIST_EXPIRED, self::LIST_PAID, self::LIST_PROCESSING, self::LIST_REFUND,
+    ];
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -54,6 +77,12 @@ final class TradeStore
     public static function fromWhmcs(): self
     {
         return new self(\WHMCS\Database\Capsule::connection()->getPdo());
+    }
+
+    /** 使用同一個資料庫連線的狀態紀錄表。 */
+    public function state(): StateStore
+    {
+        return new StateStore($this->pdo);
     }
 
     /**
@@ -81,6 +110,17 @@ final class TradeStore
             'currency' => strtoupper(trim((string) ($row['currency'] ?? ''))),
             'clientId' => (int) ($row['userid'] ?? 0),
         ];
+    }
+
+    /** 帳單指定的付款方式（模組名稱）；找不到帳單時為 null。 */
+    public function invoiceGateway(int $invoiceId): ?string
+    {
+        $row = $this->run(
+            'SELECT paymentmethod FROM tblinvoices WHERE id = ? LIMIT 1',
+            [$invoiceId]
+        )->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) ? (string) ($row['paymentmethod'] ?? '') : null;
     }
 
     /** 客戶設定的語系（WHMCS 的語系名稱，小寫）；未設定或無法取得時為空字串。 */
@@ -142,7 +182,7 @@ final class TradeStore
         try {
             $rows = $this->run(
                 'SELECT code, rate FROM tblcurrencies WHERE code IN (' . implode(', ', array_fill(0, count($codes), '?')) . ')',
-                array_values($codes)
+                $codes
             )->fetchAll(PDO::FETCH_ASSOC);
         } catch (\Throwable) {
             return [];
@@ -158,7 +198,11 @@ final class TradeStore
         return $rates;
     }
 
-    /** WHMCS 是否已有這個交易編號的入帳紀錄。 */
+    /**
+     * WHMCS 是否已有這個交易編號的入帳紀錄。
+     *
+     * @phpstan-impure
+     */
     public function transactionExists(string $transactionId): bool
     {
         $row = $this->run(
@@ -509,6 +553,119 @@ final class TradeStore
     }
 
     /**
+     * 繳費期限於指定範圍內屆滿、仍未繳費的取號交易，依期限與特店交易編號由先到後。資料表不存在時為空陣列。
+     *
+     * @param int    $after   期限晚於此時間
+     * @param string $afterNo 非空白時，另包含期限等於 $after、特店交易編號排在此編號之後的交易
+     * @param int    $until   期限不晚於此時間
+     *
+     * @return list<array{merchantTradeNo: string, invoiceId: int, amount: int, paymentType: string, expireAt: int}>
+     */
+    public function expiredInfo(
+        string $gateway,
+        string $merchantId,
+        int $after,
+        string $afterNo,
+        int $until,
+        int $limit,
+        ?bool $barcode = null
+    ): array {
+        $kind = match ($barcode) {
+            true => " AND payment_type LIKE 'BARCODE%'",
+            false => " AND COALESCE(payment_type, '') NOT LIKE 'BARCODE%'",
+            null => '',
+        };
+
+        $rows = $this->select(
+            'SELECT merchant_trade_no, invoice_id, trade_amt, payment_type, expire_at
+               FROM ' . self::TABLE . '
+              WHERE gateway = ? AND merchant_id = ? AND status = ?
+                AND info IS NOT NULL AND expire_at <= ?' . $kind . '
+                AND ' . ($afterNo === '' ? 'expire_at > ?' : '(expire_at > ? OR (expire_at = ? AND merchant_trade_no > ?))') . '
+              ORDER BY expire_at ASC, merchant_trade_no ASC
+              LIMIT ' . max(1, min(200, $limit)),
+            array_merge(
+                [$gateway, $merchantId, self::STATUS_PENDING, $until, $after],
+                $afterNo === '' ? [] : [$after, $afterNo]
+            )
+        );
+
+        $expired = [];
+        foreach ($rows ?? [] as $row) {
+            $expired[] = [
+                'merchantTradeNo' => (string) $row['merchant_trade_no'],
+                'invoiceId' => (int) $row['invoice_id'],
+                'amount' => (int) $row['trade_amt'],
+                'paymentType' => (string) $row['payment_type'],
+                'expireAt' => (int) $row['expire_at'],
+            ];
+        }
+
+        return $expired;
+    }
+
+    /**
+     * 帳單已取號、尚未繳費的交易，不限付款方式，含無卡分期的申請。資料表不存在時為空陣列。
+     *
+     * @return list<array{merchantTradeNo: string, gateway: string, paymentType: string, expireAt: int}>
+     */
+    public function pendingInfo(int $invoiceId): array
+    {
+        $rows = $this->select(
+            'SELECT merchant_trade_no, gateway, payment_type, expire_at
+               FROM ' . self::TABLE . '
+              WHERE invoice_id = ? AND status = ? AND info IS NOT NULL
+              ORDER BY expire_at DESC
+              LIMIT 50',
+            [$invoiceId, self::STATUS_PENDING]
+        );
+
+        $pending = [];
+        foreach ($rows ?? [] as $row) {
+            $pending[] = [
+                'merchantTradeNo' => (string) $row['merchant_trade_no'],
+                'gateway' => (string) $row['gateway'],
+                'paymentType' => (string) $row['payment_type'],
+                'expireAt' => (int) $row['expire_at'],
+            ];
+        }
+
+        return $pending;
+    }
+
+    /**
+     * 於指定時間之後入帳的交易，依入帳時間由先到後。資料表不存在時為空陣列。
+     *
+     * @return list<array{merchantTradeNo: string, invoiceId: int, gateway: string, merchantId: string, tradeNo: string, amount: int, bookedAt: int}>
+     */
+    public function bookedSince(int $since, int $limit): array
+    {
+        $rows = $this->select(
+            'SELECT merchant_trade_no, invoice_id, gateway, merchant_id, trade_no, trade_amt, updated_at
+               FROM ' . self::TABLE . '
+              WHERE status = ? AND updated_at >= ?
+              ORDER BY updated_at ASC, merchant_trade_no ASC
+              LIMIT ' . max(1, min(500, $limit)),
+            [self::STATUS_PAID, $since]
+        );
+
+        $booked = [];
+        foreach ($rows ?? [] as $row) {
+            $booked[] = [
+                'merchantTradeNo' => (string) $row['merchant_trade_no'],
+                'invoiceId' => (int) $row['invoice_id'],
+                'gateway' => (string) $row['gateway'],
+                'merchantId' => (string) $row['merchant_id'],
+                'tradeNo' => (string) $row['trade_no'],
+                'amount' => (int) $row['trade_amt'],
+                'bookedAt' => (int) $row['updated_at'],
+            ];
+        }
+
+        return $booked;
+    }
+
+    /**
      * 暫存的超商條碼；已逾有效時間或沒有暫存時回傳 null。
      *
      * @return array{codes: array<string, string>, until: int}|null
@@ -623,7 +780,7 @@ final class TradeStore
     }
 
     /**
-     * 標記為收過模擬付款通知並停止排程查詢。
+     * 標記為收過模擬付款通知並停止排程查詢；僅標記同一特店編號的交易。
      * 查詢訂單與對帳檔無法分辨模擬付款，已標記的交易不經查詢入帳，亦不列入對帳差異。
      *
      * @param bool $create 沒有這筆交易的紀錄時是否新增
@@ -649,8 +806,8 @@ final class TradeStore
         $this->run(
             'UPDATE ' . self::TABLE . '
                 SET next_check_at = NULL, simulated_at = ?
-              WHERE merchant_trade_no = ? AND invoice_id = ? AND status IN (?, ?)',
-            [$now, $merchantTradeNo, $invoiceId, self::STATUS_CREATED, self::STATUS_PENDING]
+              WHERE merchant_trade_no = ? AND invoice_id = ? AND merchant_id = ? AND status IN (?, ?)',
+            [$now, $merchantTradeNo, $invoiceId, $merchantId, self::STATUS_CREATED, self::STATUS_PENDING]
         );
     }
 
@@ -693,20 +850,246 @@ final class TradeStore
      * 帳單的交易紀錄，最近建立者優先，供後台帳單頁顯示。
      * 資料表不存在時回傳空陣列。
      *
-     * @return list<array{merchantTradeNo: string, gateway: string, merchantId: string, tradeNo: string, amount: int, paymentType: string, status: string, info: array<string, string>, expireAt: ?int, createdAt: int, updatedAt: int, nextCheckAt: ?int, details: array<string, string>, simulated: bool, paidAt: ?int, refundPending: bool}>
+     * @return list<array{merchantTradeNo: string, gateway: string, merchantId: string, tradeNo: string, amount: int, paymentType: string, status: string, info: array<string, string>, expireAt: ?int, createdAt: int, updatedAt: int, nextCheckAt: ?int, details: array<string, string>, simulated: bool, paidAt: ?int, refundPending: bool, base: string, invoiceId: int}>
      */
     public function tradesForInvoice(int $invoiceId, int $limit): array
     {
         $rows = $this->select(
             'SELECT merchant_trade_no, gateway, merchant_id, trade_no, trade_amt, payment_type, status, info,
                     expire_at, created_at, updated_at, next_check_at, details, simulated_at, paid_at, refund_pending,
-                    base_amount
+                    base_amount, invoice_id
                FROM ' . self::TABLE . '
               WHERE invoice_id = ?
               ORDER BY created_at DESC, merchant_trade_no DESC
               LIMIT ' . max(1, min(100, $limit)),
             [$invoiceId]
         );
+
+        return self::tradeList($rows);
+    }
+
+    /**
+     * 依特店交易編號、綠界交易編號或帳單編號尋找交易，最近建立者優先。
+     *
+     * 編號須完整相符並區分大小寫。字串為 9 碼以內的數字時另比對帳單編號。
+     * 字串不符格式或資料表不存在時回傳空陣列。
+     *
+     * @param string $term 英數字，至多 SEARCH_MAX 碼
+     *
+     * @return list<array{merchantTradeNo: string, gateway: string, merchantId: string, tradeNo: string, amount: int, paymentType: string, status: string, info: array<string, string>, expireAt: ?int, createdAt: int, updatedAt: int, nextCheckAt: ?int, details: array<string, string>, simulated: bool, paidAt: ?int, refundPending: bool, base: string, invoiceId: int}>
+     */
+    public function search(string $term, int $limit): array
+    {
+        if (preg_match('/\A[0-9A-Za-z]{1,' . self::SEARCH_MAX . '}\z/', $term) !== 1) {
+            return [];
+        }
+
+        $where = 'merchant_trade_no = ? OR trade_no = ?';
+        $args = [$term, $term];
+        if (preg_match('/\A[1-9][0-9]{0,8}\z/', $term) === 1) {
+            $where .= ' OR invoice_id = ?';
+            $args[] = (int) $term;
+        }
+
+        $rows = $this->select(
+            'SELECT merchant_trade_no, gateway, merchant_id, trade_no, trade_amt, payment_type, status, info,
+                    expire_at, created_at, updated_at, next_check_at, details, simulated_at, paid_at, refund_pending,
+                    base_amount, invoice_id
+               FROM ' . self::TABLE . '
+              WHERE ' . $where . '
+              ORDER BY created_at DESC, merchant_trade_no DESC
+              LIMIT ' . max(1, min(100, $limit)),
+            $args
+        );
+        if ($rows === null) {
+            return [];
+        }
+
+        // 資料表的定序不分大小寫時，排除僅大小寫不同的編號
+        return self::tradeList(array_values(array_filter(
+            $rows,
+            static fn (array $row): bool => (string) $row['merchant_trade_no'] === $term
+                || (string) $row['trade_no'] === $term
+                || (string) $row['invoice_id'] === $term
+        )));
+    }
+
+    /**
+     * 依狀態、付款方式與期間列出交易。資料表不存在時回傳空陣列。
+     *
+     * 「待繳費」為已取號而尚未逾繳費期限者，繳費期限較近者優先；「入帳處理中」與「退款待確認」不受期間限制。
+     *
+     * @param string $list    LISTS 之一；不是已知的條件時視為全部
+     * @param string $gateway 付款方式的模組名稱；空字串時不限
+     * @param int    $since   期間的起點
+     *
+     * @return list<array{merchantTradeNo: string, gateway: string, merchantId: string, tradeNo: string, amount: int, paymentType: string, status: string, info: array<string, string>, expireAt: ?int, createdAt: int, updatedAt: int, nextCheckAt: ?int, details: array<string, string>, simulated: bool, paidAt: ?int, refundPending: bool, base: string, invoiceId: int}>
+     */
+    public function listing(string $list, string $gateway, int $since, int $now, int $limit, int $offset = 0): array
+    {
+        [$where, $args, $order] = self::listingFilter($list, $gateway, $since, $now);
+
+        return self::tradeList($this->select(
+            'SELECT merchant_trade_no, gateway, merchant_id, trade_no, trade_amt, payment_type, status, info,
+                    expire_at, created_at, updated_at, next_check_at, details, simulated_at, paid_at, refund_pending,
+                    base_amount, invoice_id
+               FROM ' . self::TABLE . '
+              WHERE ' . $where . '
+              ORDER BY ' . $order . '
+              LIMIT ' . max(1, min($limit, 20000)) . ' OFFSET ' . max(0, $offset),
+            $args
+        ));
+    }
+
+    /** listing() 的條件下的筆數。資料表不存在時為 0。 */
+    public function listingCount(string $list, string $gateway, int $since, int $now): int
+    {
+        [$where, $args] = self::listingFilter($list, $gateway, $since, $now);
+        $rows = $this->select('SELECT COUNT(*) AS total FROM ' . self::TABLE . ' WHERE ' . $where, $args);
+
+        return (int) ($rows[0]['total'] ?? 0);
+    }
+
+    /**
+     * @return array{0: string, 1: list<int|string>, 2: string} WHERE 的條件、參數與排序
+     */
+    private static function listingFilter(string $list, string $gateway, int $since, int $now): array
+    {
+        [$where, $args, $order] = match ($list) {
+            self::LIST_OPEN => [
+                'status = ? AND (expire_at IS NULL OR expire_at >= ?)',
+                [self::STATUS_PENDING, $now],
+                'CASE WHEN expire_at IS NULL THEN 1 ELSE 0 END ASC, expire_at ASC, merchant_trade_no ASC',
+            ],
+            self::LIST_EXPIRED => [
+                'status = ? AND expire_at < ? AND expire_at >= ?',
+                [self::STATUS_PENDING, $now, $since],
+                'expire_at DESC, merchant_trade_no DESC',
+            ],
+            self::LIST_PAID => [
+                'status = ? AND (paid_at >= ? OR (paid_at IS NULL AND updated_at >= ?))',
+                [self::STATUS_PAID, $since, $since],
+                'COALESCE(paid_at, updated_at) DESC, merchant_trade_no DESC',
+            ],
+            self::LIST_PROCESSING => ['status = ?', [self::STATUS_PROCESSING], 'updated_at DESC, merchant_trade_no DESC'],
+            self::LIST_REFUND => ['refund_pending IS NOT NULL', [], 'updated_at DESC, merchant_trade_no DESC'],
+            default => ['(created_at >= ? OR paid_at >= ?)', [$since, $since], 'created_at DESC, merchant_trade_no DESC'],
+        };
+
+        if ($gateway !== '') {
+            $where = '(' . $where . ') AND gateway = ?';
+            $args[] = $gateway;
+        }
+
+        return [$where, $args, $order];
+    }
+
+    /**
+     * 各帳單於 WHMCS 的狀態。帳單不存在時不含該鍵；讀取失敗時回傳 null。
+     *
+     * @param list<int> $invoiceIds
+     *
+     * @return array<int, string>|null
+     */
+    public function invoiceStatuses(array $invoiceIds): ?array
+    {
+        $invoiceIds = array_values(array_unique($invoiceIds));
+        if ($invoiceIds === []) {
+            return [];
+        }
+
+        try {
+            $rows = $this->run(
+                'SELECT id, status FROM tblinvoices WHERE id IN (' . implode(', ', array_fill(0, count($invoiceIds), '?')) . ')',
+                $invoiceIds
+            )->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        $statuses = [];
+        foreach ($rows as $row) {
+            $statuses[(int) $row['id']] = (string) $row['status'];
+        }
+
+        return $statuses;
+    }
+
+    /**
+     * 付款時間落在指定區間的已入帳交易，依付款方式彙總。資料表不存在時回傳空陣列。
+     *
+     * @param list<string> $excluded 不計入的特店編號
+     *
+     * @return list<array{gateway: string, count: int, amount: int}>
+     */
+    public function paidByGateway(int $from, int $until, array $excluded = []): array
+    {
+        $skip = $excluded === [] ? '' : ' AND merchant_id NOT IN (' . implode(', ', array_fill(0, count($excluded), '?')) . ')';
+
+        $rows = $this->select(
+            'SELECT gateway, COUNT(*) AS trades, SUM(trade_amt) AS amount
+               FROM ' . self::TABLE . '
+              WHERE status = ?
+                AND ((paid_at >= ? AND paid_at < ?) OR (paid_at IS NULL AND updated_at >= ? AND updated_at < ?))' . $skip . '
+              GROUP BY gateway
+              ORDER BY gateway ASC',
+            [self::STATUS_PAID, $from, $until, $from, $until, ...$excluded]
+        );
+
+        return array_map(static fn (array $row): array => [
+            'gateway' => (string) $row['gateway'],
+            'count' => (int) $row['trades'],
+            'amount' => (int) $row['amount'],
+        ], $rows ?? []);
+    }
+
+    /**
+     * WHMCS 的退款交易（tblaccounts 的 amountout 大於 0 者），依付款方式與帳單的幣別彙總。
+     *
+     * @param string       $from     交易日期的起點（含），格式同 tblaccounts 的 date 欄位
+     * @param string       $until    交易日期的終點（不含）
+     * @param list<string> $gateways 計入的付款方式模組名稱
+     *
+     * @return list<array{gateway: string, currency: string, count: int, amount: float}>|null 讀取失敗時回傳 null
+     */
+    public function refundsByGateway(string $from, string $until, array $gateways): ?array
+    {
+        if ($gateways === []) {
+            return [];
+        }
+
+        try {
+            $rows = $this->run(
+                'SELECT a.gateway AS gateway, c.code AS currency, COUNT(*) AS refunds, SUM(a.amountout) AS amount
+                   FROM tblaccounts a
+                   LEFT JOIN tblinvoices i ON i.id = a.invoiceid
+                   LEFT JOIN tblclients cl ON cl.id = i.userid
+                   LEFT JOIN tblcurrencies c ON c.id = cl.currency
+                  WHERE a.amountout + 0 > 0 AND a.date >= ? AND a.date < ?
+                    AND a.gateway IN (' . implode(', ', array_fill(0, count($gateways), '?')) . ')
+                  GROUP BY a.gateway, c.code
+                  ORDER BY a.gateway ASC, c.code ASC',
+                [$from, $until, ...$gateways]
+            )->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return array_map(static fn (array $row): array => [
+            'gateway' => (string) $row['gateway'],
+            'currency' => strtoupper(trim((string) ($row['currency'] ?? ''))),
+            'count' => (int) $row['refunds'],
+            'amount' => round((float) $row['amount'], 2),
+        ], $rows);
+    }
+
+    /**
+     * @param list<array<string, mixed>>|null $rows
+     *
+     * @return list<array{merchantTradeNo: string, gateway: string, merchantId: string, tradeNo: string, amount: int, paymentType: string, status: string, info: array<string, string>, expireAt: ?int, createdAt: int, updatedAt: int, nextCheckAt: ?int, details: array<string, string>, simulated: bool, paidAt: ?int, refundPending: bool, base: string, invoiceId: int}>
+     */
+    private static function tradeList(?array $rows): array
+    {
         if ($rows === null) {
             return [];
         }
@@ -731,6 +1114,7 @@ final class TradeStore
                 'paidAt' => $row['paid_at'] === null ? null : (int) $row['paid_at'],
                 'refundPending' => $row['refund_pending'] !== null,
                 'base' => (string) $row['base_amount'],
+                'invoiceId' => (int) $row['invoice_id'],
             ];
         }
 
@@ -773,6 +1157,81 @@ final class TradeStore
         }
 
         return $found;
+    }
+
+    /**
+     * 依綠界交易編號取得同一特店的交易，供撥款對帳比對。
+     *
+     * @param list<string> $tradeNos
+     *
+     * @return array<string, array{merchantTradeNo: string, status: string, amount: int, tradeNo: string, invoiceId: int, gateway: string, simulated: bool}> 以綠界交易編號為鍵
+     */
+    public function tradesByTradeNos(string $merchantId, array $tradeNos): array
+    {
+        $found = [];
+
+        foreach (array_chunk(array_values(array_unique($tradeNos)), 200) as $chunk) {
+            $rows = $this->select(
+                'SELECT merchant_trade_no, status, trade_amt, trade_no, invoice_id, gateway, simulated_at
+                   FROM ' . self::TABLE . '
+                  WHERE merchant_id = ?
+                    AND trade_no IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')',
+                array_merge([$merchantId], $chunk)
+            );
+            if ($rows === null) {
+                return [];
+            }
+
+            foreach ($rows as $row) {
+                $found[(string) $row['trade_no']] = [
+                    'merchantTradeNo' => (string) $row['merchant_trade_no'],
+                    'status' => (string) $row['status'],
+                    'amount' => (int) $row['trade_amt'],
+                    'tradeNo' => (string) $row['trade_no'],
+                    'invoiceId' => (int) $row['invoice_id'],
+                    'gateway' => (string) $row['gateway'],
+                    'simulated' => $row['simulated_at'] !== null,
+                ];
+            }
+        }
+
+        return $found;
+    }
+
+    /** 帳單於 WHMCS 的退款交易合計，以帳單的幣別計。 */
+    public function refundedAmount(int $invoiceId): float
+    {
+        $row = $this->run(
+            'SELECT COALESCE(SUM(amountout), 0) AS refunded FROM tblaccounts WHERE invoiceid = ?',
+            [$invoiceId]
+        )->fetch(PDO::FETCH_ASSOC);
+
+        return is_array($row) ? (float) $row['refunded'] : 0.0;
+    }
+
+    /**
+     * 清除指定客戶各帳單的繳費資訊、付款明細與超商條碼。交易編號、金額與狀態不變。
+     *
+     * @return int 清除的筆數
+     */
+    public function forgetClient(int $clientId): int
+    {
+        try {
+            $statement = $this->run(
+                'UPDATE ' . self::TABLE . '
+                    SET info = NULL, details = NULL, barcode = NULL
+                  WHERE invoice_id IN (SELECT id FROM tblinvoices WHERE userid = ?)
+                    AND (info IS NOT NULL OR details IS NOT NULL OR barcode IS NOT NULL)',
+                [$clientId]
+            );
+        } catch (\Throwable $e) {
+            if ($this->isMissingSchema($e)) {
+                return 0;
+            }
+            throw $e;
+        }
+
+        return $statement->rowCount();
     }
 
     /**
@@ -885,7 +1344,7 @@ final class TradeStore
     /**
      * 指定時間之後建立或付款的交易，由新到舊，供匯出使用。資料表不存在時回傳空陣列。
      *
-     * @return list<array{merchantTradeNo: string, tradeNo: string, invoiceId: int, gateway: string, merchantId: string, amount: int, paymentType: string, status: string, createdAt: int, paidAt: ?int, expireAt: ?int}>
+     * @return list<array{merchantTradeNo: string, tradeNo: string, invoiceId: int, gateway: string, merchantId: string, amount: int, paymentType: string, status: string, createdAt: int, paidAt: ?int, expireAt: ?int, base: string}>
      */
     public function exportRows(int $since, int $limit): array
     {

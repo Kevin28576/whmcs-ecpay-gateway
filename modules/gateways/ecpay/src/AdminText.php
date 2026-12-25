@@ -60,6 +60,9 @@ final class AdminText
     /** shown() 尚可進行的比對次數。 */
     private static int $work = 0;
 
+    /** 是否正經由 WHMCS 讀取付款方式的設定。 */
+    private static bool $reading = false;
+
     /** 設定值對應的語言；無法辨識時為繁體中文。 */
     public static function locale(mixed $value): string
     {
@@ -215,10 +218,58 @@ final class AdminText
         }
     }
 
-    /** 付款方式模組設定的語言。無法讀取時為繁體中文。 */
+    /**
+     * 付款方式模組設定的語言。尚未儲存或無法讀取時為繁體中文。
+     *
+     * WHMCS 可能以加密形式儲存 tblpaymentgateways 的設定值；資料表中的值無法辨識時，
+     * 改由 WHMCS 讀取。尚未儲存此設定的模組（含未啟用者）不經 WHMCS 讀取。
+     */
     public static function forGateway(string $module): string
     {
-        return self::stored('SELECT value FROM tblpaymentgateways WHERE gateway = ? AND setting = ? LIMIT 1', $module);
+        if (self::$reading) {
+            return self::ZH;
+        }
+
+        try {
+            $row = \WHMCS\Database\Capsule::connection()->getPdo()
+                ->prepare('SELECT value FROM tblpaymentgateways WHERE gateway = ? AND setting = ? LIMIT 1');
+            $row->execute([$module, self::SETTING]);
+            $stored = $row->fetchColumn();
+        } catch (\Throwable) {
+            return self::ZH;
+        }
+
+        $plain = is_string($stored) ? strtolower(trim($stored)) : '';
+        if ($plain === '' || $plain === self::ZH || $plain === self::EN) {
+            return self::locale($plain);
+        }
+
+        return self::locale(self::gatewayVariables($module)[self::SETTING] ?? null);
+    }
+
+    /**
+     * 經 WHMCS 讀取付款方式的設定。
+     *
+     * 讀取期間 WHMCS 再次呼叫模組的設定函式時不重複讀取。
+     *
+     * @return array<string, mixed>|null 無法讀取，或正在讀取時為 null
+     */
+    public static function gatewayVariables(string $module): ?array
+    {
+        if (self::$reading || !function_exists('getGatewayVariables')) {
+            return null;
+        }
+
+        self::$reading = true;
+        try {
+            $params = getGatewayVariables($module);
+
+            return is_array($params) ? $params : null;
+        } catch (\Throwable) {
+            return null;
+        } finally {
+            self::$reading = false;
+        }
     }
 
     /** addon 模組設定的語言。無法讀取時為繁體中文。 */
@@ -234,7 +285,9 @@ final class AdminText
     }
 
     /**
-     * 整段說明的譯文；無法完整比對時為 null。
+     * 整段說明的譯文；無法完整比對時為 null。每次比對遞減 $work。
+     *
+     * @phpstan-impure
      */
     private static function translate(string $text, int $depth): ?string
     {
