@@ -111,6 +111,22 @@ final class CallbackHandler
             return '0|Invalid Field';
         }
 
+        // 測試金鑰為公開資訊，檢查碼無法證明通知來自綠界：僅處理模組建立的訂單。
+        if ($this->settings->testMode && $this->settings->canRecord()) {
+            try {
+                $mismatch = $this->testTradeMismatch($trade);
+            } catch (\Throwable $e) {
+                $this->log($post, '錯誤：無法核對測試模式的訂單紀錄（' . get_class($e) . '）');
+
+                return '0|Error';
+            }
+            if ($mismatch !== null) {
+                $this->log($post, '拒絕：' . $mismatch);
+
+                return '0|Unknown Trade';
+            }
+        }
+
         // 以下為已通過驗證的通知
         try {
             return $kind === self::KIND_INFO
@@ -133,7 +149,7 @@ final class CallbackHandler
 
     /**
      * @param array<string, string> $post
-     * @param array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string} $trade
+     * @param array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string, base: ?BaseAmount} $trade
      */
     private function handlePayment(array $post, array $trade, int $now): string
     {
@@ -244,7 +260,7 @@ final class CallbackHandler
 
     /**
      * @param array<string, string> $post
-     * @param array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string} $trade
+     * @param array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string, base: ?BaseAmount} $trade
      */
     private function handleInfo(array $post, array $trade, int $now): string
     {
@@ -322,7 +338,7 @@ final class CallbackHandler
      * 取號後寄送繳費資訊給客戶。同一筆交易僅寄送一次，寄送失敗不影響通知的處理結果。
      *
      * @param array{data: array<string, string>, expireAt: int} $info
-     * @param array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string} $trade
+     * @param array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string, base: ?BaseAmount} $trade
      *
      * @return string 附加於金流紀錄的說明
      */
@@ -361,7 +377,7 @@ final class CallbackHandler
     }
 
     /**
-     * @param array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string} $trade
+     * @param array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string, base: ?BaseAmount} $trade
      */
     private function alert(string $event, string $message, array $trade, int $now): void
     {
@@ -375,11 +391,58 @@ final class CallbackHandler
     }
 
     /**
+     * 測試模式的通知是否對應模組建立的訂單。
+     *
+     * 付款表單產生時已留下紀錄、金額與紀錄相符，且帳單仍指定本付款方式的交易才處理；
+     * 尚未入帳的交易另須帳單為未付款狀態。
+     * 「已產生付款表單」的紀錄不比對付款方式，理由同 TradeStore::saveInfo()。
+     *
+     * @param array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string, base: ?BaseAmount} $trade
+     *
+     * @return string|null 不符時的原因
+     */
+    private function testTradeMismatch(array $trade): ?string
+    {
+        $module = $this->settings->method->module();
+
+        $known = $this->store->findTrade($trade['merchantTradeNo']);
+        if ($known === null
+            || $known['invoiceId'] !== $trade['invoiceId']
+            || $known['merchantId'] !== $this->settings->merchantId
+            || ($known['gateway'] !== $module && $known['status'] !== TradeStore::STATUS_CREATED)
+        ) {
+            return '測試模式僅處理由付款表單建立的訂單，查無這筆交易的紀錄';
+        }
+
+        if ($known['amount'] !== $trade['amount']
+            || $known['base'] !== ($trade['base'] === null ? '' : $trade['base']->field())
+        ) {
+            return '測試模式的通知金額與付款表單的紀錄不符';
+        }
+
+        if ($this->store->invoiceGateway($trade['invoiceId']) !== $module) {
+            return '測試模式僅處理指定本付款方式的帳單';
+        }
+
+        // 已入帳或入帳中的交易由後續流程回應重送的通知。
+        if (in_array($known['status'], [TradeStore::STATUS_CREATED, TradeStore::STATUS_PENDING], true)) {
+            $invoice = $this->store->invoice($trade['invoiceId']);
+            if ($invoice === null
+                || !in_array(strtolower($invoice['status']), Reconciler::OPEN_INVOICE_STATUSES, true)
+            ) {
+                return '測試模式僅處理 Unpaid 狀態的帳單';
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * 取出並檢查各類通知共通的欄位。
      *
      * @param array<string, string> $post
      *
-     * @return array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string}|null
+     * @return array{invoiceId: int, merchantTradeNo: string, tradeNo: string, amount: int, paymentType: string, base: ?BaseAmount}|null
      */
     private function trade(array $post): ?array
     {
