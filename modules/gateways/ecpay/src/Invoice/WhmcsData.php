@@ -240,6 +240,36 @@ final class WhmcsData
         return $row === null ? 0 : (int) ($row['userid'] ?? 0);
     }
 
+    /**
+     * 使用者（Users）對客戶帳戶是否具有指定的權限。帳戶擁有者具有全部權限。
+     *
+     * 讀取 tblusers_clients 的 owner 與 permissions（以逗號分隔的權限代碼）。
+     * 查無關聯或無法讀取時回傳 false。
+     */
+    public function userPermitted(int $userId, int $clientId, string $permission): bool
+    {
+        if ($userId < 1 || $clientId < 1) {
+            return false;
+        }
+
+        try {
+            $row = $this->row(
+                'SELECT owner, permissions FROM tblusers_clients WHERE auth_user_id = ? AND client_id = ? LIMIT 1',
+                [$userId, $clientId]
+            );
+        } catch (\Throwable) {
+            return false;
+        }
+        if ($row === null) {
+            return false;
+        }
+        if ((int) ($row['owner'] ?? 0) === 1) {
+            return true;
+        }
+
+        return in_array($permission, array_map('trim', explode(',', (string) ($row['permissions'] ?? ''))), true);
+    }
+
     /** 於帳單備註加上一行文字；已有相同內容時不重複加入。 */
     public function appendNote(int $invoiceId, string $line): void
     {

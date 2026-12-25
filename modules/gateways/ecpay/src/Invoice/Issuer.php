@@ -846,11 +846,23 @@ final class Issuer
      */
     public function buyer(array $client, int $clientId): Buyer
     {
+        return self::buyerFor($this->config, $this->data, $this->choices, $client, $clientId);
+    }
+
+    /**
+     * 開立發票與客戶中心顯示目前的開立方式共用的判斷。
+     *
+     * @param array<string, string> $client
+     *
+     * @throws Rejected
+     */
+    public static function buyerFor(Config $config, WhmcsData $data, ?Choices $choices, array $client, int $clientId): Buyer
+    {
         return Buyer::from(
-            $this->config,
+            $config,
             $client,
-            $this->data->customFields($clientId),
-            $this->config->clientChoice ? $this->choices?->find($clientId) : null
+            $data->customFields($clientId),
+            $config->clientChoice ? $choices?->find($clientId) : null
         );
     }
 

@@ -103,6 +103,8 @@ function ecpay_invoice_clientarea($vars)
                 'ecpayText' => ['empty' => ''],
                 'ecpayListed' => true,
                 'ecpayChoice' => null,
+                'ecpayChoiceForm' => '',
+                'ecpayChoiceMoved' => null,
             ],
         ];
     }

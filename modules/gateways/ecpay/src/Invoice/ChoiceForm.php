@@ -19,6 +19,8 @@ if (!defined('WHMCS')) {
  * 儲存前檢查格式；啟用載具驗證時，另向綠界確認手機條碼與捐贈碼存在。
  * 綠界無法回應或該客戶的驗證次數已達上限時，僅檢查格式。
  *
+ * 表單的欄位名稱皆加上 ecpay_，以免與同一頁其他表單的欄位相同。
+ *
  * @see https://developers.ecpay.com.tw/7886/
  * @see https://developers.ecpay.com.tw/7891/
  */
@@ -27,6 +29,17 @@ final class ChoiceForm
     public const ACTION = 'ecpay_action';
     public const TOKEN = 'ecpay_token';
     public const SAVE = 'choice';
+
+    /** 表單欄位名稱的開頭。 */
+    public const PREFIX = 'ecpay_';
+
+    /** 網址中帳單編號的參數名稱，用於顯示返回帳單的連結。 */
+    public const INVOICE = 'ecpay_invoice';
+
+    /** 表單送出的欄位，不含開頭。 */
+    private const NAMES = ['use', 'carrier', 'barcode', 'certificate', 'tax_id', 'title', 'donee', 'love_code'];
+
+    private const VALUE_MAX = 200;
 
     /** 發票用途。個人再依存放方式決定開立方式，公司與捐贈各對應一種。 */
     private const PERSONAL = 'personal';
@@ -66,26 +79,57 @@ final class ChoiceForm
      * 處理送出的表單，並回傳樣板使用的變數。
      *
      * @param array<string, string> $post
+     * @param int $invoiceId 客戶由帳單頁前來時的帳單編號；已確認屬於該客戶，否則為 0
      *
      * @return array<string, mixed>|null 無法提供表單時回傳 null
      */
-    public function view(int $clientId, array $post, string $locale, int $now): ?array
+    public function view(int $clientId, array $post, string $locale, int $now, int $invoiceId = 0): ?array
     {
-        if ($clientId < 1 || $this->sessionKey === '') {
+        $result = $this->submit($clientId, $post, $locale, $now);
+
+        return $this->show($clientId, $locale, $result['notice'] ?? null, $result['entered'] ?? null, $invoiceId);
+    }
+
+    /**
+     * 處理送出的表單。
+     *
+     * @param array<string, string> $post
+     * @param bool $permitted 登入的使用者是否可變更開立方式；否時不儲存
+     *
+     * @return array{notice: array{ok: bool, message: string}, entered: array<string, string>|null}|null
+     *         非儲存的請求或無法提供表單時回傳 null；entered 為未儲存時客戶輸入的內容
+     */
+    public function submit(int $clientId, array $post, string $locale, int $now, bool $permitted = true): ?array
+    {
+        if ($clientId < 1 || $this->sessionKey === '' || ($post[self::ACTION] ?? '') !== self::SAVE) {
             return null;
         }
 
-        $notice = null;
-        $entered = null;
-        if (($post[self::ACTION] ?? '') === self::SAVE) {
-            $error = $this->save($clientId, $post, $now);
-            $notice = [
+        $fields = self::fields($post);
+        $error = $permitted ? $this->save($clientId, $post[self::TOKEN] ?? '', $fields, $now) : 'permission';
+
+        return [
+            'notice' => [
                 'ok' => $error === null,
                 'message' => Lang::get($locale, $error === null ? 'choice_saved' : 'choice_error_' . $error),
-            ];
-            if ($error !== null) {
-                $entered = $post;
-            }
+            ],
+            'entered' => $error === null ? null : $fields,
+        ];
+    }
+
+    /**
+     * 樣板使用的變數，含表單的 HTML。
+     *
+     * @param array{ok: bool, message: string}|null $notice  儲存的結果
+     * @param array<string, string>|null            $entered 未儲存時客戶輸入的內容；null 時顯示已儲存的選擇
+     * @param int $invoiceId 客戶由帳單頁前來時的帳單編號；已確認屬於該客戶，否則為 0
+     *
+     * @return array<string, mixed>|null 無法提供表單時回傳 null
+     */
+    public function show(int $clientId, string $locale, ?array $notice = null, ?array $entered = null, int $invoiceId = 0): ?array
+    {
+        if ($clientId < 1 || $this->sessionKey === '') {
+            return null;
         }
 
         $shown = $entered ?? $this->stored($clientId);
@@ -123,19 +167,55 @@ final class ChoiceForm
             $text[$key] = Lang::get($locale, 'choice_' . $key);
         }
 
-        return [
-            'action' => 'index.php?m=' . Config::MODULE,
+        $names = [];
+        foreach (self::NAMES as $name) {
+            $names[$name] = self::PREFIX . $name;
+        }
+
+        $view = [
+            'action' => self::url($invoiceId) . '#' . ChoiceHtml::ANCHOR,
             'actionName' => self::ACTION,
             'actionValue' => self::SAVE,
             'tokenName' => self::TOKEN,
             'token' => $this->token($clientId),
+            'names' => $names,
             'uses' => $uses,
             'carriers' => $carriers,
             'donees' => $donees,
             'values' => $values,
             'notice' => $notice,
+            'back' => $invoiceId > 0
+                ? ['url' => 'viewinvoice.php?id=' . $invoiceId, 'label' => Lang::get($locale, 'choice_back', ['invoice' => $invoiceId])]
+                : null,
             'text' => $text,
         ];
+
+        return $view + ['html' => ChoiceHtml::render($view)];
+    }
+
+    /** 電子發票頁的網址；帶帳單編號時頁面顯示返回帳單的連結。 */
+    public static function url(int $invoiceId = 0): string
+    {
+        return 'index.php?m=' . Config::MODULE . ($invoiceId > 0 ? '&' . self::INVOICE . '=' . $invoiceId : '');
+    }
+
+    /**
+     * 表單送出的欄位，去除名稱的開頭。
+     *
+     * @param array<string, string> $post
+     *
+     * @return array<string, string>
+     */
+    private static function fields(array $post): array
+    {
+        $fields = [];
+        foreach (self::NAMES as $name) {
+            if (isset($post[self::PREFIX . $name])) {
+                $fields[$name] = mb_substr($post[self::PREFIX . $name], 0, self::VALUE_MAX, 'UTF-8');
+            }
+        }
+
+        return $fields;
     }
 
     /**
@@ -193,13 +273,13 @@ final class ChoiceForm
     }
 
     /**
-     * @param array<string, string> $post
+     * @param array<string, string> $post 表單送出的欄位，名稱不含開頭
      *
      * @return string|null 未儲存時回傳原因的代碼
      */
-    private function save(int $clientId, array $post, int $now): ?string
+    private function save(int $clientId, string $token, array $post, int $now): ?string
     {
-        if (!hash_equals($this->token($clientId), $post[self::TOKEN] ?? '')) {
+        if (!hash_equals($this->token($clientId), $token)) {
             return 'token';
         }
 

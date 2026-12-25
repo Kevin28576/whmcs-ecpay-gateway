@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WhmcsEcpay\Invoice;
 
 use WhmcsEcpay\AdminText;
+use WhmcsEcpay\Lang;
 
 if (!defined('WHMCS')) {
     exit('This file cannot be accessed directly');
@@ -145,6 +146,35 @@ final class Buyer
     public function asMember(): self
     {
         return new self(self::MEMBER, $this->email);
+    }
+
+    /**
+     * 顯示於客戶中心的開立方式，依客戶的語言。自然人憑證條碼僅顯示末 4 碼。
+     *
+     * @param list<array{code: string, name: string}> $donees 「捐贈機構」設定的清單
+     */
+    public function describe(string $locale, array $donees): string
+    {
+        switch ($this->kind) {
+            case self::COMPANY:
+                return $this->name === ''
+                    ? Lang::get($locale, 'choice_line_company', ['value' => $this->identifier])
+                    : Lang::get($locale, 'choice_line_company_title', ['value' => $this->identifier, 'title' => $this->name]);
+            case self::DONATION:
+                foreach ($donees as $donee) {
+                    if ($donee['code'] === $this->loveCode) {
+                        return Lang::get($locale, 'choice_line_donee', ['name' => $donee['name'], 'value' => $this->loveCode]);
+                    }
+                }
+
+                return Lang::get($locale, 'choice_line_donation', ['value' => $this->loveCode]);
+            case self::MOBILE:
+                return Lang::get($locale, 'choice_line_mobile', ['value' => $this->barcode]);
+            case self::CITIZEN:
+                return Lang::get($locale, 'choice_line_citizen', ['value' => substr($this->certificate, -4)]);
+            default:
+                return Lang::get($locale, 'choice_line_member');
+        }
     }
 
     /** 顯示於後台的買方類型。 */

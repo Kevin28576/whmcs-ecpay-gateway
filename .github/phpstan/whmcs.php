@@ -47,6 +47,12 @@ namespace WHMCS\User {
         /** @var mixed */
         public $id = 0;
     }
+
+    class User
+    {
+        /** @var mixed */
+        public $id = 0;
+    }
 }
 
 namespace WHMCS\Authentication {
@@ -55,6 +61,16 @@ namespace WHMCS\Authentication {
         public function client(): ?\WHMCS\User\Client
         {
             return null;
+        }
+
+        public function user(): ?\WHMCS\User\User
+        {
+            return null;
+        }
+
+        public function isMasqueradingAdmin(): bool
+        {
+            return false;
         }
     }
 }

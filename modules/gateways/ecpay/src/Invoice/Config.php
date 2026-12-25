@@ -61,6 +61,11 @@ final class Config
     public const DEFAULT_ITEM_UNIT = '式';
     public const DEFAULT_PREFIX = 'WH';
 
+    /** 客戶中心的開立方式表單顯示的頁面。 */
+    public const PLACE_OPTIONS = '電子發票頁,帳戶資料頁';
+    public const PLACE_INVOICES = 'invoices';
+    public const PLACE_DETAILS = 'details';
+
     public const VERIFY_OPTIONS = '不驗證,不存在時改存綠界載具,不存在時列為開立失敗';
     public const VERIFY_FALLBACK = 'fallback';
     public const VERIFY_REJECT = 'reject';
@@ -98,6 +103,7 @@ final class Config
         public readonly string $loveCodeField,
         public readonly string $citizenField,
         public readonly bool $clientChoice,
+        public readonly string $choicePlace,
         public readonly string $refundAction,
         public readonly bool $refundOnline,
         public readonly bool $noteOnInvoice,
@@ -152,6 +158,9 @@ final class Config
             loveCodeField: self::string($values['LoveCodeField'] ?? null),
             citizenField: self::string($values['CitizenField'] ?? null),
             clientChoice: self::flag($values['ClientChoice'] ?? null),
+            choicePlace: self::option(self::PLACE_OPTIONS, $values['ChoicePlace'] ?? null) === 1
+                ? self::PLACE_DETAILS
+                : self::PLACE_INVOICES,
             refundAction: match (self::option(self::REFUND_OPTIONS, $values['RefundAction'] ?? null)) {
                 1 => self::REFUND_VOID,
                 2 => self::REFUND_ALLOWANCE,

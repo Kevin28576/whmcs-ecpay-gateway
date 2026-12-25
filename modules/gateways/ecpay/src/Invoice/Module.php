@@ -44,6 +44,15 @@ final class Module
 
     private const CLIENT_LIMIT = 100;
 
+    /** 登入階段中暫存開立方式儲存結果的名稱；轉回帳戶資料頁後顯示一次。 */
+    private const FLASH = 'ecpay_invoice_choice';
+
+    /** 暫存的儲存結果可顯示的秒數。 */
+    private const FLASH_TTL = 600;
+
+    /** WHMCS 的使用者權限：修改帳戶資料。 */
+    private const PROFILE_PERMISSION = 'profile';
+
     /**
      * @return array<string, mixed>
      */
@@ -209,7 +218,14 @@ final class Module
                 'ClientChoice' => [
                     'FriendlyName' => AdminText::t('客戶可於客戶中心選擇開立方式'),
                     'Type' => 'yesno',
-                    'Description' => AdminText::t('於客戶中心的電子發票頁（index.php?m=%s）提供表單，客戶可選擇綠界載具、手機條碼、自然人憑證、捐贈或統一編號，儲存時檢查格式。客戶儲存後，其發票依此選擇開立，不再讀取統一編號、手機條碼、捐贈碼與自然人憑證的欄位。', Config::MODULE),
+                    'Description' => AdminText::t('於客戶中心提供表單，預設顯示於電子發票頁（index.php?m=%s）。客戶可選擇綠界載具、手機條碼、自然人憑證、捐贈或統一編號，儲存時檢查格式。客戶儲存後，其發票依此選擇開立，不再讀取統一編號、手機條碼、捐贈碼與自然人憑證的欄位。', Config::MODULE),
+                ],
+                'ChoicePlace' => [
+                    'FriendlyName' => AdminText::t('開立方式表單的位置'),
+                    'Type' => 'dropdown',
+                    'Options' => self::options(Config::PLACE_OPTIONS),
+                    'Default' => AdminText::t('電子發票頁'),
+                    'Description' => AdminText::t('「客戶可於客戶中心選擇開立方式」開啟時適用。選擇帳戶資料頁時，表單改由帳戶資料頁（clientarea.php?action=details）顯示，電子發票頁僅保留前往該頁的連結。使用中的佈景須先於 clientareadetails.tpl 加入 {$ecpayChoiceForm nofilter}，否則客戶無處設定。'),
                 ],
                 'Donees' => [
                     'FriendlyName' => AdminText::t('捐贈機構'),
@@ -314,6 +330,7 @@ final class Module
             'ZeroTaxReason' => AdminText::t('零稅率原因'),
             'ClearanceMark' => AdminText::t('通關方式'),
             'ItemMode' => AdminText::t('發票品項'),
+            'ChoicePlace' => AdminText::t('開立方式表單的位置'),
             'VerifyCarrier' => AdminText::t('開立前驗證手機條碼與捐贈碼'),
             'RefundAction' => AdminText::t('退款後自動處理發票'),
             'RefundAllowance' => AdminText::t('自動折讓的方式'),
@@ -346,6 +363,7 @@ final class Module
             'ZeroTaxReason' => Config::zeroTaxOptions(),
             'ClearanceMark' => Config::CLEARANCE_OPTIONS,
             'ItemMode' => Config::ITEM_OPTIONS,
+            'ChoicePlace' => Config::PLACE_OPTIONS,
             'VerifyCarrier' => Config::VERIFY_OPTIONS,
             'RefundAction' => Config::REFUND_OPTIONS,
             'RefundAllowance' => Config::REFUND_ALLOWANCE_OPTIONS,
@@ -378,6 +396,8 @@ final class Module
             '經海關出口' => AdminText::t('經海關出口'),
             '逐項列出帳單項目' => AdminText::t('逐項列出帳單項目'),
             '合併為單一品項' => AdminText::t('合併為單一品項'),
+            '電子發票頁' => AdminText::t('電子發票頁'),
+            '帳戶資料頁' => AdminText::t('帳戶資料頁'),
             '不驗證' => AdminText::t('不驗證'),
             '不存在時改存綠界載具' => AdminText::t('不存在時改存綠界載具'),
             '不存在時列為開立失敗' => AdminText::t('不存在時列為開立失敗'),
@@ -560,40 +580,59 @@ final class Module
     /**
      * 客戶中心的電子發票頁：發票列表與開立方式表單。
      *
+     * 表單的位置為帳戶資料頁時，此頁不顯示表單，僅處理該表單的送出：
+     * 儲存結果暫存於登入階段，並回傳 redirect（帳戶資料頁的網址），由呼叫端轉址。
+     *
      * @param array<mixed> $post
-     * @param string       $raw  原始的請求內容
+     * @param string       $raw   原始的請求內容
+     * @param array<mixed> $query 網址的參數
      *
      * @return array<string, mixed>
      *
      * @see https://developers.whmcs.com/addon-modules/client-area-output/
      */
-    public static function clientArea(array $post = [], string $raw = '', int $now = 0): array
+    public static function clientArea(array $post = [], string $raw = '', int $now = 0, array $query = []): array
     {
         $locale = Lang::locale(Lang::whmcsLanguage([]));
         $title = Lang::get($locale, 'invoice_title');
+        $now = $now > 0 ? $now : time();
 
         $rows = [];
         $listed = false;
         $choice = null;
+        $moved = null;
         try {
             $pdo = \WHMCS\Database\Capsule::connection()->getPdo();
             $config = Config::fromWhmcs($pdo);
             $listed = $config->clientArea;
             $clientId = self::clientId();
 
+            if ($config->clientChoice && $clientId > 0) {
+                $data = new WhmcsData($pdo);
+                $form = self::choiceForm($pdo, $config, $clientId);
+                $fields = $post === [] && $raw === '' ? [] : self::posted($post, $raw);
+                $invoiceId = self::ownInvoice($data, $query, $clientId);
+
+                if ($config->choicePlace === Config::PLACE_DETAILS) {
+                    $result = $form->submit($clientId, $fields, $locale, $now, self::mayEditProfile($data, $clientId));
+                    if ($result !== null) {
+                        $_SESSION[self::FLASH] = ['client' => $clientId, 'time' => $now] + $result;
+
+                        return ['redirect' => self::detailsUrl($invoiceId)];
+                    }
+                    $moved = [
+                        'text' => Lang::get($locale, 'choice_moved'),
+                        'label' => Lang::get($locale, 'choice_moved_link'),
+                        'url' => self::detailsUrl(0),
+                    ];
+                } else {
+                    $choice = $form->view($clientId, $fields, $locale, $now, $invoiceId);
+                }
+            }
             if ($listed && $clientId > 0) {
                 foreach ((new Store($pdo))->forClient($clientId, self::CLIENT_LIMIT) as $record) {
                     $rows[] = self::clientRow($record, $locale);
                 }
-            }
-            if ($config->clientChoice && $clientId > 0) {
-                $sessionId = (string) session_id();
-                $choice = (new ChoiceForm(
-                    new Choices($pdo),
-                    $config,
-                    new Api(new CurlHttpClient()),
-                    $sessionId === '' ? '' : $sessionId . '|' . $clientId
-                ))->view($clientId, $post === [] && $raw === '' ? [] : self::posted($post, $raw), $locale, $now > 0 ? $now : time());
             }
         } catch (\Throwable $e) {
             self::log('客戶中心頁面發生錯誤（' . get_class($e) . '）');
@@ -615,12 +654,57 @@ final class Module
                 'ecpayText' => $text,
                 'ecpayListed' => $listed,
                 'ecpayChoice' => $choice,
+                'ecpayChoiceForm' => $choice['html'] ?? '',
+                'ecpayChoiceMoved' => $moved,
             ],
         ];
     }
 
     /**
-     * ClientAreaPageViewInvoice：提供帳單頁樣板可用的發票資料。
+     * ClientAreaPageProfile：表單的位置為帳戶資料頁時，提供開立方式表單的 HTML（{$ecpayChoiceForm}）。
+     *
+     * 僅於功能開啟、客戶已登入且登入的使用者可修改帳戶資料時提供。
+     * 前一次儲存的結果與未儲存的輸入內容取自登入階段，顯示一次後清除。
+     *
+     * @param array<mixed> $query 網址的參數
+     *
+     * @return array<string, string>
+     *
+     * @see https://developers.whmcs.com/hooks-reference/client-area-interface/
+     */
+    public static function clientProfile(array $query = [], int $now = 0): array
+    {
+        $pdo = \WHMCS\Database\Capsule::connection()->getPdo();
+        $config = Config::fromWhmcs($pdo);
+        if (!$config->clientChoice || $config->choicePlace !== Config::PLACE_DETAILS) {
+            return [];
+        }
+
+        $clientId = self::clientId();
+        $data = new WhmcsData($pdo);
+        if ($clientId < 1 || !self::mayEditProfile($data, $clientId)) {
+            return [];
+        }
+
+        $now = $now > 0 ? $now : time();
+        [$notice, $entered] = self::flash($clientId, $now);
+        $view = self::choiceForm($pdo, $config, $clientId)->show(
+            $clientId,
+            Lang::locale(Lang::whmcsLanguage([])),
+            $notice,
+            $entered,
+            self::ownInvoice($data, $query, $clientId)
+        );
+
+        return $view === null ? [] : ['ecpayChoiceForm' => $view['html']];
+    }
+
+    /**
+     * ClientAreaPageViewInvoice：提供帳單頁樣板可用的資料。
+     *
+     * - ecpayInvoice：帳單已開立的發票；「於客戶中心顯示發票」開啟時提供。
+     * - ecpayInvoiceChoice：Unpaid 且尚未開立發票的帳單目前的開立方式；
+     *   「客戶可於客戶中心選擇開立方式」開啟時提供。不向綠界查詢。
      *
      * @param array<mixed> $vars
      *
@@ -636,28 +720,172 @@ final class Module
         }
 
         $pdo = \WHMCS\Database\Capsule::connection()->getPdo();
-        if (!Config::fromWhmcs($pdo)->clientArea) {
+        $config = Config::fromWhmcs($pdo);
+        if (!$config->clientArea && !$config->clientChoice) {
             return [];
         }
 
         // 僅提供給帳單所屬的客戶。
         $clientId = self::clientId();
-        if ($clientId < 1 || (new WhmcsData($pdo))->invoiceOwner($invoiceId) !== $clientId) {
+        $data = new WhmcsData($pdo);
+        $invoice = $clientId > 0 ? $data->invoice($invoiceId) : null;
+        if ($invoice === null || $invoice['clientId'] !== $clientId) {
             return [];
         }
 
         $locale = Lang::locale(Lang::whmcsLanguage([]));
         foreach ((new Store($pdo))->forInvoice($invoiceId, 5) as $record) {
             if ($record['status'] === Store::ISSUED || $record['status'] === Store::VOID) {
-                return ['ecpayInvoice' => self::clientRow($record, $locale)];
+                return $config->clientArea ? ['ecpayInvoice' => self::clientRow($record, $locale)] : [];
             }
         }
 
-        return [];
+        if (!$config->clientChoice || $invoice['status'] !== 'Unpaid') {
+            return [];
+        }
+        $line = self::choiceLine($pdo, $config, $data, $clientId, $invoiceId, $locale);
+
+        return $line === null ? [] : ['ecpayInvoiceChoice' => $line];
     }
 
     /**
-     * 客戶中心選單的項目。未啟用時回傳 null。
+     * 帳單頁顯示的目前開立方式。判斷方式與開立發票時相同；資料不符開立條件時，文字為重新設定的提示。
+     *
+     * 表單的位置為帳戶資料頁且登入的使用者不可修改帳戶資料時，url 與 action 為空字串。
+     *
+     * @return array{label: string, text: string, url: string, action: string}|null
+     */
+    private static function choiceLine(PDO $pdo, Config $config, WhmcsData $data, int $clientId, int $invoiceId, string $locale): ?array
+    {
+        $client = $data->client($clientId);
+        if ($client === null) {
+            return null;
+        }
+
+        try {
+            $text = Issuer::buyerFor($config, $data, new Choices($pdo), $client, $clientId)->describe($locale, $config->donees);
+        } catch (Rejected) {
+            $text = Lang::get($locale, 'choice_line_invalid');
+        }
+
+        if ($config->choicePlace === Config::PLACE_DETAILS) {
+            $url = self::mayEditProfile($data, $clientId) ? self::detailsUrl($invoiceId) : '';
+        } else {
+            $url = ChoiceForm::url($invoiceId) . '#' . ChoiceHtml::ANCHOR;
+        }
+
+        return [
+            'label' => Lang::get($locale, 'choice_line_label'),
+            'text' => $text,
+            'url' => $url,
+            'action' => $url === '' ? '' : Lang::get($locale, 'choice_line_action'),
+        ];
+    }
+
+    private static function choiceForm(PDO $pdo, Config $config, int $clientId): ChoiceForm
+    {
+        $sessionId = (string) session_id();
+
+        return new ChoiceForm(
+            new Choices($pdo),
+            $config,
+            new Api(new CurlHttpClient()),
+            $sessionId === '' ? '' : $sessionId . '|' . $clientId
+        );
+    }
+
+    /** 帳戶資料頁中表單區塊的網址；帶帳單編號時區塊顯示返回帳單的連結。 */
+    private static function detailsUrl(int $invoiceId): string
+    {
+        return 'clientarea.php?action=details'
+            . ($invoiceId > 0 ? '&' . ChoiceForm::INVOICE . '=' . $invoiceId : '')
+            . '#' . ChoiceHtml::ANCHOR;
+    }
+
+    /**
+     * 網址所帶的帳單編號。須為正整數且帳單屬於該客戶，否則為 0。
+     *
+     * @param array<mixed> $query
+     */
+    private static function ownInvoice(WhmcsData $data, array $query, int $clientId): int
+    {
+        $value = $query[ChoiceForm::INVOICE] ?? null;
+        if ((!is_string($value) && !is_int($value)) || preg_match('/\A[1-9][0-9]{0,9}\z/', (string) $value) !== 1) {
+            return 0;
+        }
+
+        $invoiceId = (int) $value;
+
+        return $data->invoiceOwner($invoiceId) === $clientId ? $invoiceId : 0;
+    }
+
+    /**
+     * 取出並清除登入階段中暫存的儲存結果。僅採用同一客戶且未逾時的內容。
+     *
+     * @return array{0: array{ok: bool, message: string}|null, 1: array<string, string>|null}
+     */
+    private static function flash(int $clientId, int $now): array
+    {
+        $flash = $_SESSION[self::FLASH] ?? null;
+        unset($_SESSION[self::FLASH]);
+
+        if (
+            !is_array($flash)
+            || ($flash['client'] ?? null) !== $clientId
+            || !is_int($flash['time'] ?? null)
+            || abs($now - $flash['time']) > self::FLASH_TTL
+            || !is_array($flash['notice'] ?? null)
+            || !is_string($flash['notice']['message'] ?? null)
+        ) {
+            return [null, null];
+        }
+
+        $entered = null;
+        if (is_array($flash['entered'] ?? null)) {
+            $entered = [];
+            foreach ($flash['entered'] as $name => $value) {
+                if (is_string($name) && is_string($value)) {
+                    $entered[$name] = $value;
+                }
+            }
+        }
+
+        return [['ok' => ($flash['notice']['ok'] ?? false) === true, 'message' => $flash['notice']['message']], $entered];
+    }
+
+    /**
+     * 登入的使用者是否可修改該客戶的帳戶資料。
+     *
+     * 帳戶擁有者與具有 profile 權限的使用者可修改；管理員以 Login as Owner 登入時視為可修改。
+     * 無法判斷時回傳 false。
+     *
+     * @see https://classdocs.whmcs.com/9.0/WHMCS/Authentication/CurrentUser.html
+     */
+    private static function mayEditProfile(WhmcsData $data, int $clientId): bool
+    {
+        if (!class_exists('\\WHMCS\\Authentication\\CurrentUser')) {
+            return false;
+        }
+
+        try {
+            $current = new \WHMCS\Authentication\CurrentUser();
+            $user = $current->user();
+            if (
+                is_object($user)
+                && is_numeric($user->id ?? null)
+                && $data->userPermitted((int) $user->id, $clientId, self::PROFILE_PERMISSION)
+            ) {
+                return true;
+            }
+
+            return $current->isMasqueradingAdmin();
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * 客戶中心選單的項目。未啟用，或此頁僅剩前往帳戶資料頁的連結時回傳 null。
      *
      * @return array{label: string, uri: string}|null
      */
@@ -665,7 +893,7 @@ final class Module
     {
         $pdo = \WHMCS\Database\Capsule::connection()->getPdo();
         $config = Config::fromWhmcs($pdo);
-        if (!$config->clientArea && !$config->clientChoice) {
+        if (!$config->clientArea && (!$config->clientChoice || $config->choicePlace === Config::PLACE_DETAILS)) {
             return null;
         }
 

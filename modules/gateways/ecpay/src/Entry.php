@@ -487,13 +487,27 @@ final class Entry
                     'ecpayText' => ['empty' => ''],
                     'ecpayListed' => true,
                     'ecpayChoice' => null,
+                    'ecpayChoiceForm' => '',
+                    'ecpayChoiceMoved' => null,
                 ],
             ];
         }
 
         $raw = file_get_contents('php://input');
+        $result = Invoice\Module::clientArea($_POST, is_string($raw) ? $raw : '', time(), $_GET);
 
-        return Invoice\Module::clientArea($_POST, is_string($raw) ? $raw : '', time());
+        // 帳戶資料頁的開立方式表單送出後，轉回帳戶資料頁。
+        if (is_string($result['redirect'] ?? null)) {
+            if (!headers_sent()) {
+                header('Location: ' . $result['redirect'], true, 303);
+                exit;
+            }
+
+            // 標頭已送出而無法轉址時顯示電子發票頁；儲存結果於下次開啟帳戶資料頁時顯示。
+            $result = Invoice\Module::clientArea([], '', time(), $_GET);
+        }
+
+        return $result;
     }
 
     /**
@@ -525,10 +539,12 @@ final class Entry
     /**
      * 電子發票 addon 模組的 hook。
      *
-     * @param string $hook InvoicePaid、AfterCronJob、AdminInvoicesControlsOutput 或 ClientAreaPageViewInvoice
+     * @param string $hook InvoicePaid、AfterCronJob、AdminInvoicesControlsOutput、ClientAreaPageViewInvoice、
+     *                     ClientAreaPageProfile 或 PreDeleteClient
      * @param mixed  $vars
      *
-     * @return string|array<string, mixed> AdminInvoicesControlsOutput 為輸出內容，ClientAreaPageViewInvoice 為樣板變數
+     * @return string|array<string, mixed> AdminInvoicesControlsOutput 為輸出內容，
+     *                                     ClientAreaPageViewInvoice 與 ClientAreaPageProfile 為樣板變數
      */
     public static function invoiceHook($hook, $vars)
     {
@@ -542,6 +558,9 @@ final class Entry
         }
         if ($hook === 'ClientAreaPageViewInvoice') {
             return Invoice\Module::clientInvoice($vars);
+        }
+        if ($hook === 'ClientAreaPageProfile') {
+            return Invoice\Module::clientProfile($_GET, time());
         }
 
         // 入帳可能發生於後台頁面的操作中；紀錄與信件不隨頁面的語言改變。

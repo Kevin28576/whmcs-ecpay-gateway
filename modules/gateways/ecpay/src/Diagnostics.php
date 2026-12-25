@@ -214,6 +214,7 @@ final class Diagnostics
             'auto issue: ' . self::flag($config->autoIssue),
             'delay days: ' . $config->delayDays,
             'client choice: ' . self::flag($config->clientChoice),
+            'choice place: ' . $config->choicePlace,
             'client area: ' . self::flag($config->clientArea),
             'refund action: ' . ($config->refundAction === '' ? 'none' : $config->refundAction),
             'online allowance: ' . self::flag($config->refundOnline),
