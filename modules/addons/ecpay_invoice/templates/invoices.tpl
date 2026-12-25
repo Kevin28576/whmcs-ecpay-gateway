@@ -36,7 +36,7 @@
 {if $ecpayChoice}
     <style>
         {literal}
-        .ecpay-choice{max-width:640px;margin-bottom:24px;padding:24px;border:1px solid #dee2e6;border-radius:8px;background:#fff}
+        .ecpay-choice{max-width:640px;margin-bottom:24px;padding:24px;border:1px solid #dee2e6;border-radius:8px;background:#fff;color:#212529}
         .ecpay-choice fieldset{min-width:0;margin:0 0 20px;padding:0;border:0}
         .ecpay-choice legend,.ecpay-choice .ecpay-label{display:block;width:auto;margin:0 0 8px;padding:0;border:0;font-size:15px;font-weight:600;line-height:1.5;color:inherit}
         .ecpay-choice .ecpay-uses{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}

@@ -455,7 +455,7 @@ With a Merchant check code, and when the notification that credited the transact
 
 | Shown in WHMCS | Description |
 |---|---|
-| Success | ECPay accepted the refund, and WHMCS records a refund transaction. |
+| Success | ECPay accepted the refund, and WHMCS records a refund transaction. For the fee reversed, see [Reversal of the transaction fee](#reversal-of-the-transaction-fee). |
 | Declined | No money moved. The reason, the invoice ID, the transaction ID and the reply from ECPay are recorded in the Gateway Log. |
 | Error: no definite reply from ECPay | The request was sent, but the connection was interrupted or timed out; the refund may have succeeded. See the description below. |
 | Error: the refund request was not sent | The server could not connect to ECPay (the host could not be resolved, the connection was refused, certificate verification failed, or cURL is not installed). No money moved; retry directly after the problem is resolved. |
@@ -467,6 +467,18 @@ When the result is unknown, handling depends on whether the previous request can
 - When the previous request took effect but the amount of the second refund is different, the module rejects it; run the refund once with the same amount first so that WHMCS records the previous refund.
 
 Responses from the ECPay capture and refund API and from the credit card transaction detail query carry no CheckMacValue. The module connects only to the ECPay hosts fixed in code, verifies the HTTPS certificate and does not follow redirects; details whose authorization number or amount does not match the transaction are not used.
+
+### Reversal of the transaction fee
+
+When a refund succeeds, the module returns the fee reversed by this refund in `fees`, and WHMCS records it in the Fees of the refund transaction:
+
+- The amount is the original fee multiplied by the refund amount divided by the original transaction amount, rounded to two decimal places, in the currency of the invoice. For example, for a transaction of NT$ 200 with a fee of NT$ 6, a refund of NT$ 50 reverses NT$ 1.50.
+- When no balance remains on the original transaction after the refund, all of the fee not yet reversed is reversed, so that the refunds add up to the original fee. A full refund reverses the whole fee.
+- The amount never exceeds the fee not yet reversed. It is 0 when earlier refunds have already reversed the whole fee.
+- When WHMCS has no payment record for the transaction, or `tblaccounts` cannot be read, `fees` is not returned, and WHMCS records all of the fee not yet reversed on that refund.
+- The amount reversed is also recorded in `Fees` in the Gateway Log.
+
+This value is used only for the transaction records and reports in WHMCS and does not affect the amount returned to the cardholder. The fee actually returned by ECPay on a refund is shown in the ECPay payout details; when it differs, edit the Fees of the refund transaction in WHMCS.
 
 ### Other payment methods
 
@@ -1011,7 +1023,7 @@ Automatic issuing requires the WHMCS system cron to run normally.
 | Field name for the tax ID (統一編號的欄位名稱) | Optional. The field name of a field in "Custom Client Fields". When blank, the Tax ID field of the client profile is used. |
 | Field name for the mobile barcode (手機條碼的欄位名稱), Field name for the donation code (捐贈碼的欄位名稱), Field name for the citizen digital certificate (自然人憑證的欄位名稱) | Optional. The field name of a field in "Custom Client Fields". When blank, nothing is read from that field. |
 | Allow clients to choose the issuing method in the client area (客戶可於客戶中心選擇開立方式) | Provides a form in the client area where clients choose a carrier, a donation or a tax ID. See [Client choice of issuing method](#client-choice-of-issuing-method). |
-| Donation recipients (捐贈機構) | The organisations offered when a client chooses to donate. One per line in the format `donation code\|name`; 9 organisations by default. Lines in any other format and duplicate donation codes are ignored. When blank, only the donation code field is shown. |
+| Donation recipients (捐贈機構) | The organisations offered when a client chooses to donate. One per line in the format `donation code\|name`; blank by default. Lines in any other format and duplicate donation codes are ignored. When blank, only the donation code field is shown. |
 | Verify mobile barcodes and donation codes before issuing (開立前驗證手機條碼與捐贈碼) | "Do not verify", "Use the ECPay carrier when not found" or "Mark as Failed when not found". See [Buyer details](#buyer-details). |
 | Process e-invoices automatically after refunds (退款後自動處理發票) | "Do not process automatically" (the default), "Void when possible; otherwise issue an allowance" or "Always issue an allowance". See [E-invoices after a refund](#e-invoices-after-a-refund). |
 | Automatic allowance method (自動折讓的方式) | Automatic allowances after a refund use Paper allowance (the default) or Online allowance. |
@@ -1209,8 +1221,22 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 | Donation | An organisation from the list in "Donation recipients", or "Another organisation" with its donation code. |
 | Company | The tax ID; a buyer name may also be entered (up to 60 characters). When it is blank, the Company Name is used, or the client name when the Company Name is also blank. |
 
-- Only the content of the chosen purpose is saved; the fields of the other purposes are ignored. No organisation is selected in advance, and nothing is saved until one is chosen. With JavaScript disabled, all fields are shown and the form can still be saved.
-- The default list in "Donation recipients" uses the donation codes published on the website of each organisation. Check them with the Ministry of Finance or ECPay before use, and update the setting when an organisation changes its code. Saved choices do not change with the list.
+- Only the content of the chosen purpose is saved; the fields of the other purposes are ignored. No organisation is selected in advance, and nothing is saved until one is chosen.
+- The form template contains an inline style block and an inline script; the script only hides the fields of the other purposes. When JavaScript is disabled in the browser, or the content security policy of the site does not allow inline scripts, all fields are shown and the form can still be saved.
+- "Donation recipients" is blank by default, and the form shows only the donation code field. The content below can be used as an example for the setting; the donation codes are those published on the website of each organisation. Check them with the Ministry of Finance or ECPay before use, and update the setting when an organisation changes its code. Saved choices do not change with the list.
+
+  ```text
+  919|創世基金會
+  111|華山基金會
+  590|弘道老人福利基金會
+  885521|兒童福利聯盟
+  8835|善牧基金會
+  88432|喜憨兒基金會
+  876|心路基金會
+  13579|陽光基金會
+  7505|聯合勸募
+  ```
+
 - The format is checked on saving, with the same rules as in [Buyer details](#buyer-details). When "Verify mobile barcodes and donation codes before issuing" is enabled, ECPay is also queried before saving to check that the mobile barcode or donation code exists, and nothing is saved when no data is found. Each client is limited to 5 queries within 10 minutes; when the limit is exceeded or ECPay cannot respond, only the format is checked.
 - Once a client has saved a choice, the e-invoices of the client are issued accordingly, and the Tax ID field and the "Custom Client Fields" fields are no longer read. Clients who have not saved a choice still follow the rules in [Buyer details](#buyer-details).
 - A change applies from the next e-invoice. Queued and Failed records read the choice in effect at the time they are actually issued; issued e-invoices are not affected and are [voided and reissued](#admin-page) by an administrator when a change is needed.
@@ -1347,6 +1373,8 @@ Switching of the admin language, completeness of the English text map (every pie
 
 The names of the payment banks, the barcode images in the e-mail (PNG format and bar layout, signature and expiry of the image URL, responses of the image endpoint), the admin language when settings are stored in encrypted form, and the fact that the settings of payment methods that are not activated are not read, are likewise covered by automated tests. The barcode images were additionally read with an independent imaging library and decoded; the content matches the original numbers.
 
+The following items were additionally exercised in test mode on WHMCS 9.1.3 (PHP 8.4, MariaDB 11.8): the settings page and the admin invoice page after the admin language of a payment method is switched to English on a site that stores settings in encrypted form; payment methods that are not activated do not cause WHMCS to write to the Activity Log when the Payment Gateways page is opened; display of the barcode images of the convenience store barcode e-mail in Gmail on the web and on a mobile device (the images are retrieved by the image proxy of the mail service through a CDN and a WAF), scanning of the barcodes after printing, and the invoice link kept in the plain-text version; for an ATM transaction, selecting "Refund through Gateway" in WHMCS reports a failed refund, the invoice stays Paid and the reason is recorded in the Gateway Log; the issuing method form in the client area (saving each purpose, the list after the "Donation recipients" setting is changed, and saving with scripts disabled).
+
 Webhook notifications (URL validation, the Discord and Slack message formats, each setting, the hourly limit), the new version notice, credit card funding reconciliation (parsing, totals, comparison and scheduling), the invoice notes after an e-invoice is voided, and the data handling when a client is deleted are likewise covered by the automated tests; webhook posts and the download of the funding reconciliation file are verified with test doubles. The connection used to query GitHub has been run against another public repository.
 
 Telegram notifications (validation of the token and the Chat ID, the message format, interpretation of the response), the recording of cron runs and the stall notice, the heartbeat (URL validation, interval, recording of the result) and the diagnostic report (the content of each section and the absence of secrets) are likewise covered by the automated tests; Telegram and heartbeat requests are verified with test doubles and no request was sent to the actual services.
@@ -1369,6 +1397,7 @@ The following items are not yet fully verified in an actual environment; confirm
 
 - The actual display of the Dashboard widget in WHMCS: whether the `hooks.php` of the addon module can register `AdminHomeWidgets`, the name of the "View Income Totals" permission, data caching and refresh. The widget is written against the `AbstractWidget` interface in the WHMCS documentation and is verified only by automated tests with a stand-in class.
 - The actual operation of the issuing method form in the client area in WHMCS: receipt of POST requests by the client area page of the addon module, retrieval of the session, the layout under each theme, and the permissions of the users (Users) of the client.
+- How WHMCS actually records the fee reversed by a partial refund: the handling of the returned `fees` (a positive value, recorded as a negative Fees) is inferred from the WHMCS documentation and from the behaviour observed on WHMCS 9.1.3 when `fees` was not returned; the result with `fees` returned has not been tested on WHMCS. The fee actually returned by ECPay on a refund has not been confirmed either.
 - The actual triggering of automatic processing after refunds in WHMCS: how each refund method (Refund in the admin area, manually added transactions, refund to Credit) is recorded in `tblaccounts`, and execution in the WHMCS cron.
 - Whether the voiding period used for automatic voiding matches the period actually allowed by the Ministry of Finance. The module uses the 13th of the following period as the cutoff; when ECPay does not accept the void, an allowance is issued instead.
 - Validation of citizen digital certificate barcodes in the ECPay production environment. The test environment accepts any barcode with a valid format.
@@ -1423,11 +1452,9 @@ The following items are not yet fully verified in an actual environment; confirm
 - The actual display and form submission of the page for setting the issuing method of a client in the WHMCS admin area.
 - The syntax check, static analysis and release workflows of GitHub Actions (`.github/workflows/`) have not been run on GitHub. The commands of each syntax check step were run one by one on PHP 7.2 to 8.6, and the static analysis was run on PHP 8.4; the steps that check out the source, install PHP and PHPStan and create the Release were not run.
 - The actual display and layout of the English admin screens in WHMCS.
-- Reading of the "Admin language" setting of the payment methods in WHMCS. The module queries `tblpaymentgateways` first and reads the setting through `getGatewayVariables()` when the value is not recognized; the actual display after switching to English on a site that stores settings in encrypted form has not been verified.
-- Display of the barcode images in the e-mail in actual mail clients, retrieval of the image endpoint by the image proxy of a mail service through a CDN or WAF, and the scanning result at the convenience store counter after printing.
-- Whether the plain-text version of the barcode e-mail, converted by WHMCS, keeps the invoice link.
-- The actual result that payment methods that are not activated no longer cause WHMCS to write to the Activity Log when the Payment Gateways page is opened.
-- The actual result of selecting "Refund through Gateway" in WHMCS for a payment method without refunds: WHMCS reports a failed refund, the invoice stays Paid, and the reason is recorded in the Gateway Log.
+- Display of the barcode images in the e-mail in mail clients other than Gmail (for example Outlook), and the scanning result at the convenience store counter after printing.
+- The actual result of selecting "Refund through Gateway" in WHMCS for the payment methods without refunds other than ATM.
+- The layout of the issuing method form in the client area under other themes. The form block uses dark text on a white background and does not follow the colours of the theme.
 - The selected state of each dropdown on the Addon Modules settings page after the language of an addon module is switched. The module rewrites the saved option text when `hooks.php` is loaded; whether WHMCS reloads the page after the settings are saved is not verified.
 - The result of converting actual stored notes on English screens. The conversion matches the fixed text of the module and is verified by automated tests only.
 - Reading of the language setting when the overview addon module is deactivated. When it cannot be read, the deactivation message is in Traditional Chinese.

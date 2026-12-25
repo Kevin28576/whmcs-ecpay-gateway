@@ -216,7 +216,6 @@ final class Module
                     'Type' => 'textarea',
                     'Rows' => '9',
                     'Cols' => '40',
-                    'Default' => Config::DEFAULT_DONEES,
                     'Description' => AdminText::t('客戶於客戶中心選擇捐贈時可選的機構。一行一家，格式為「捐贈碼|名稱」，例如 919|創世基金會；格式不符的行不採用。留空時僅顯示捐贈碼輸入欄。'),
                 ],
                 'VerifyCarrier' => [

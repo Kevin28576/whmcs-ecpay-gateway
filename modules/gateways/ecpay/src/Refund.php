@@ -20,6 +20,9 @@ if (!defined('WHMCS')) {
  * 未設定商家檢查碼時，先送「退刷」；全額退款遭拒時改送「放棄」，
  * 綠界未明確回覆時回報結果不明，並暫時鎖定該筆交易。
  *
+ * 退款成功時回傳沖回的手續費：依退款金額占原交易金額的比例計算，
+ * 最後一筆退款沖回剩餘的手續費。
+ *
  * @see https://developers.ecpay.com.tw/2883/
  * @see https://developers.ecpay.com.tw/2885/
  * @see https://developers.ecpay.com.tw/2894/
@@ -116,7 +119,7 @@ final class Refund
      * @param string $transactionId WHMCS 的交易編號，即綠界交易編號（TradeNo）
      * @param string $amount        WHMCS 傳入的退款金額（xxx.xx）
      *
-     * @return array{status: string, rawdata: array<string, string>, transid?: string}
+     * @return array{status: string, rawdata: array<string, string>, transid?: string, fees?: string}
      */
     public function run(string $transactionId, string $amount, string $currency, int $now): array
     {
@@ -222,11 +225,14 @@ final class Refund
                 }
                 $this->release($tradeNo);
 
-                return self::result(
-                    self::SUCCESS,
+                return $this->completed(
                     '前次退款已於綠界成立，本次未重複送出',
-                    $raw + ['Action' => $pending['action']]
-                ) + ['transid' => $transactionId . '-R' . $now];
+                    $raw + ['Action' => $pending['action']],
+                    $transactionId,
+                    $refundAmount,
+                    $trade['amount'],
+                    $now
+                );
             }
 
             if ($now - $pending['at'] < self::PENDING_WAIT) {
@@ -370,9 +376,65 @@ final class Refund
             );
         }
 
-        return self::result(self::SUCCESS, '退款成功', $raw) + [
-            'transid' => $transactionId . '-R' . $now,
-        ];
+        return $this->completed('退款成功', $raw, $transactionId, $refundAmount, $trade['amount'], $now);
+    }
+
+    /**
+     * 退款成功的結果，含退款交易的編號與沖回的手續費。
+     *
+     * @param array<string, string> $raw
+     *
+     * @return array{status: string, rawdata: array<string, string>, transid: string, fees?: string}
+     */
+    private function completed(
+        string $message,
+        array $raw,
+        string $transactionId,
+        int $refundAmount,
+        int $tradeAmount,
+        int $now,
+    ): array {
+        $result = ['transid' => $transactionId . '-R' . $now];
+
+        $fees = $this->reversedFees($transactionId, $refundAmount, $tradeAmount);
+        if ($fees !== null) {
+            $raw['Fees'] = $fees;
+            $result['fees'] = $fees;
+        }
+
+        return self::result(self::SUCCESS, $message, $raw) + $result;
+    }
+
+    /**
+     * 本次退款沖回的手續費（xxx.xx，帳單的幣別）。
+     *
+     * 回傳值未含 fees 時，WHMCS 將原交易尚未沖回的手續費全數記於該筆退款。
+     * 此處依退款金額占原交易金額的比例計算；退款後原交易已無餘額時，沖回剩餘的手續費。
+     * 無法讀取原交易的入帳紀錄時回傳 null，由 WHMCS 依其預設方式處理。
+     *
+     * @see https://developers.whmcs.com/payment-gateways/refunds/
+     */
+    private function reversedFees(string $transactionId, int $refundAmount, int $tradeAmount): ?string
+    {
+        if ($tradeAmount < 1) {
+            return null;
+        }
+
+        try {
+            $basis = $this->store->feeBasis($transactionId);
+        } catch (\Throwable) {
+            return null;
+        }
+        if ($basis === null) {
+            return null;
+        }
+
+        $remaining = max(0.0, round($basis['fees'] - $basis['reversed'], 2));
+        $ratio = min(1.0, $refundAmount / $tradeAmount);
+        $last = $basis['amount'] * $ratio >= $basis['amount'] - $basis['refunded'] - 0.01;
+        $share = $last ? $remaining : min($remaining, round($basis['fees'] * $ratio, 2));
+
+        return number_format($share, 2, '.', '');
     }
 
     /**

@@ -1198,6 +1198,38 @@ final class TradeStore
         return $found;
     }
 
+    /**
+     * 入帳交易於 WHMCS 記錄的金額與手續費，以及該交易已記錄的退款金額與已沖回的手續費，以帳單的幣別計。
+     *
+     * 查無該交易的入帳紀錄時回傳 null。
+     *
+     * @return array{amount: float, fees: float, refunded: float, reversed: float}|null
+     */
+    public function feeBasis(string $transactionId): ?array
+    {
+        $row = $this->run(
+            'SELECT id, amountin, fees FROM tblaccounts WHERE transid = ? ORDER BY id LIMIT 1',
+            [$transactionId]
+        )->fetch(PDO::FETCH_ASSOC);
+
+        if (!is_array($row) || !is_numeric($row['amountin']) || (float) $row['amountin'] <= 0) {
+            return null;
+        }
+
+        // WHMCS 的退款交易以 refundid 指向原交易，手續費記為負值。
+        $refunds = $this->run(
+            'SELECT COALESCE(SUM(amountout), 0) AS refunded, COALESCE(SUM(fees), 0) AS fees FROM tblaccounts WHERE refundid = ?',
+            [(int) $row['id']]
+        )->fetch(PDO::FETCH_ASSOC);
+
+        return [
+            'amount' => round((float) $row['amountin'], 2),
+            'fees' => is_numeric($row['fees']) ? round((float) $row['fees'], 2) : 0.0,
+            'refunded' => is_array($refunds) ? round((float) $refunds['refunded'], 2) : 0.0,
+            'reversed' => is_array($refunds) ? round(-1 * (float) $refunds['fees'], 2) : 0.0,
+        ];
+    }
+
     /** 帳單於 WHMCS 的退款交易合計，以帳單的幣別計。 */
     public function refundedAmount(int $invoiceId): float
     {

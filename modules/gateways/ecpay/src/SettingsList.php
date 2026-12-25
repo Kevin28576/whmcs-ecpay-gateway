@@ -38,9 +38,6 @@ final class SettingsList
     /** 僅列出是否已填寫的設定；密碼欄位亦同。 */
     private const PRESENCE = ['NotifyUrl', 'AllowedIps', Webhook::CHAT_SETTING, self::CONVERT];
 
-    /** 留空與預設值意義不同的文字設定：已儲存為空白時列為空白。 */
-    private const BLANKABLE = ['Donees'];
-
     /** 名稱含下列字樣的文字設定，同樣僅列出是否已填寫。 */
     private const PRESENCE_PATTERN = '/(?:Url|Uri|Token|Secret|Password|Key|Ips?|Chat|Email|Phone|Address)(?![a-z])/';
 
@@ -255,9 +252,7 @@ final class SettingsList
                 self::PRESENT => $raw === '' ? 'unset' : 'set',
                 self::OPTION => self::option($field['Options'] ?? null, $section['options'][$key] ?? null, $raw),
                 // 未填寫的文字設定依預設值處理。
-                default => self::line(
-                    $raw !== '' || (in_array($key, self::BLANKABLE, true) && isset($section['values'][$key])) ? $raw : $default
-                ),
+                default => self::line($raw === '' ? $default : $raw),
             };
         }
 

@@ -56,7 +56,7 @@ final class InvoiceConfigEn
         '客戶可於客戶中心選擇開立方式' => 'Allow clients to choose the issuing method in the client area',
         '於客戶中心的電子發票頁（index.php?m=%s）提供表單，客戶可選擇綠界載具、手機條碼、自然人憑證、捐贈或統一編號，儲存時檢查格式。客戶儲存後，其發票依此選擇開立，不再讀取統一編號、手機條碼、捐贈碼與自然人憑證的欄位。' => 'Provides a form on the e-invoice page of the client area (index.php?m=%s) where clients choose the ECPay carrier, a mobile barcode, a citizen digital certificate, a donation or a tax ID; the format is checked on saving. Once a client has saved a choice, their e-invoices are issued accordingly and the tax ID, mobile barcode, donation code and citizen digital certificate fields are no longer read.',
         '捐贈機構' => 'Donation recipients',
-        '客戶於客戶中心選擇捐贈時可選的機構。一行一家，格式為「捐贈碼|名稱」，例如 919|創世基金會；格式不符的行不採用。留空時僅顯示捐贈碼輸入欄。' => 'The organisations offered when a client chooses to donate in the client area. One per line in the format "donation code|name", for example 919|Genesis; lines in any other format are ignored. When blank, only the donation code field is shown.',
+        '客戶於客戶中心選擇捐贈時可選的機構。一行一家，格式為「捐贈碼|名稱」，例如 919|創世基金會；格式不符的行不採用。留空時僅顯示捐贈碼輸入欄。' => 'The organisations offered when a client chooses to donate in the client area. One per line in the format "donation code|name", for example "919|創世基金會"; lines in any other format are ignored. When blank, only the donation code field is shown.',
         '開立前驗證手機條碼與捐贈碼' => 'Verify mobile barcodes and donation codes before issuing',
         '不驗證' => 'Do not verify',
         '開立前向綠界查詢手機條碼或捐贈碼是否存在。查詢經由財政部系統，無法取得結果時照常開立。' => 'Queries ECPay before issuing to check that the mobile barcode or donation code exists. The query goes through the Ministry of Finance system; the e-invoice is issued as usual when no result is available.',

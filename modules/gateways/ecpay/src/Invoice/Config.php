@@ -72,9 +72,7 @@ final class Config
     public const REFUND_ALLOWANCE = 'allowance';
     public const REFUND_ALLOWANCE_OPTIONS = '紙本折讓,線上折讓';
 
-    /** 「捐贈機構」設定的預設值：一行一家，格式為「捐贈碼|名稱」。 */
-    public const DEFAULT_DONEES = "919|創世基金會\n111|華山基金會\n590|弘道老人福利基金會\n885521|兒童福利聯盟\n"
-        . "8835|善牧基金會\n88432|喜憨兒基金會\n876|心路基金會\n13579|陽光基金會\n7505|聯合勸募";
+    /** 「捐贈機構」設定中機構名稱的長度上限。 */
     private const DONEE_NAME_MAX = 60;
 
     /**
@@ -175,7 +173,7 @@ final class Config
             notifyRefund: self::flag($values['NotifyRefund'] ?? null),
             notifyTracks: self::flag($values['NotifyTracks'] ?? null),
             operatorRoles: self::string($values[\WhmcsEcpay\Operators::SETTING] ?? null),
-            donees: self::donees($values['Donees'] ?? self::DEFAULT_DONEES),
+            donees: self::donees($values['Donees'] ?? null),
         );
     }
 
@@ -255,7 +253,7 @@ final class Config
     }
 
     /**
-     * 「捐贈機構」設定的內容。格式不符的行與重複的捐贈碼不採用。
+     * 「捐贈機構」設定的內容：一行一家，格式為「捐贈碼|名稱」。格式不符的行與重複的捐贈碼不採用。
      *
      * @return list<array{code: string, name: string}>
      */

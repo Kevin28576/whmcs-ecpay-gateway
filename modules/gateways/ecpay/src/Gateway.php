@@ -715,10 +715,10 @@ final class Gateway
     /**
      * 於退款結果加上帳單編號與交易編號，供 Gateway Log 辨識。
      *
-     * @param array{status: string, rawdata: array<string, string>, transid?: string} $result
-     * @param array<string, mixed>                                                    $params
+     * @param array{status: string, rawdata: array<string, string>, transid?: string, fees?: string} $result
+     * @param array<string, mixed>                                                                   $params
      *
-     * @return array{status: string, rawdata: array<string, string>, transid?: string}
+     * @return array{status: string, rawdata: array<string, string>, transid?: string, fees?: string}
      */
     private static function identified(array $result, array $params): array
     {
