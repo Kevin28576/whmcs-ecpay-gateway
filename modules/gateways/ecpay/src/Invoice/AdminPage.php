@@ -296,7 +296,7 @@ final class AdminPage
 
         $name = trim($client['companyname'] ?? '');
         if ($name === '') {
-            $name = trim(($client['firstname'] ?? '') . ' ' . ($client['lastname'] ?? ''));
+            $name = Buyer::personName($client);
         }
         $html .= '<h2>' . AdminText::t(
             '客戶 %1$s %2$s 的發票開立方式',

@@ -266,7 +266,7 @@ final class Buyer
     {
         $title = Payload::text($title, self::NAME_MAX);
         $company = Payload::text($client['companyname'] ?? '', self::NAME_MAX);
-        $person = Payload::text(trim(($client['firstname'] ?? '') . ' ' . ($client['lastname'] ?? '')), self::NAME_MAX);
+        $person = Payload::text(self::personName($client), self::NAME_MAX);
 
         return new self(
             self::COMPANY,
@@ -279,6 +279,25 @@ final class Buyer
             },
             address: self::address($client),
         );
+    }
+
+    /**
+     * 客戶的姓名。
+     *
+     * 姓與名皆為漢字時姓在前，中間不加空格；其他情況為名、空格、姓。僅有其中一欄時使用該欄。
+     *
+     * @param array<string, string> $client
+     */
+    public static function personName(array $client): string
+    {
+        $first = Payload::text($client['firstname'] ?? '', self::NAME_MAX);
+        $last = Payload::text($client['lastname'] ?? '', self::NAME_MAX);
+
+        if (preg_match('/\A\p{Han}+\z/u', $first) === 1 && preg_match('/\A\p{Han}+\z/u', $last) === 1) {
+            return $last . $first;
+        }
+
+        return trim($first . ' ' . $last);
     }
 
     /**

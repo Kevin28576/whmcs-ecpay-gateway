@@ -14,13 +14,15 @@ if (!defined('WHMCS')) {
  * 電子發票頁與帳戶資料頁輸出相同的內容：樣式、標題、儲存結果、返回帳單的連結、表單與指令碼。
  * 表單為獨立的 form，欄位名稱與 id 皆以 ecpay 開頭。
  * 指令碼僅顯示所選用途的欄位；停用 JavaScript 時欄位全部顯示。
+ * 網址的片段為區塊的 id 時，指令碼於頁面載入完成後將畫面捲動至區塊。
  */
 final class ChoiceHtml
 {
     /** 區塊的 id，供頁面內的連結定位。 */
     public const ANCHOR = 'ecpay-choice';
 
-    private const STYLE = '.ecpay-choice{max-width:640px;margin-bottom:24px;padding:24px;border:1px solid #dee2e6;border-radius:8px;background:#fff;color:#212529}'
+    private const STYLE = '.ecpay-choice-block{scroll-margin-top:1rem}'
+        . '.ecpay-choice{max-width:640px;margin-bottom:24px;padding:24px;border:1px solid #dee2e6;border-radius:8px;background:#fff;color:#212529}'
         . '.ecpay-choice,.ecpay-choice *{box-sizing:border-box}'
         . '.ecpay-choice fieldset{min-width:0;margin:0 0 20px;padding:0;border:0}'
         . '.ecpay-choice legend,.ecpay-choice .ecpay-label{display:block;width:auto;margin:0 0 8px;padding:0;border:0;font-size:15px;font-weight:600;line-height:1.5;color:inherit}'
@@ -38,6 +40,11 @@ final class ChoiceHtml
         . '@media (max-width:575px){.ecpay-choice{padding:16px}.ecpay-choice .btn{width:100%}}';
 
     private const SCRIPT = '(function(){'
+        . 'var block=document.getElementById("ecpay-choice");'
+        . 'if(block&&location.hash==="#ecpay-choice"){'
+        . 'var show=function(){setTimeout(function(){block.scrollIntoView();},0);};'
+        . 'if(document.readyState==="complete"){show();}else{window.addEventListener("load",show);}'
+        . '}'
         . 'var form=document.getElementById("ecpay-choice-form");'
         . 'if(!form){return;}'
         . 'var carrier=document.getElementById("ecpay-carrier");'

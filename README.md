@@ -1044,7 +1044,7 @@ WHMCS 8.2 以上，於後台「Billing → Transactions List」點選交易編�
 
 | 客戶資料 | 開立方式 |
 |---|---|
-| 有統一編號，且有地址 | 開立有統一編號的發票，註記為列印（`Print=1`）。買方名稱為 Company Name，未填時為客戶姓名。 |
+| 有統一編號，且有地址 | 開立有統一編號的發票，註記為列印（`Print=1`）。買方名稱為 Company Name，未填時為客戶姓名：First Name 與 Last Name 皆為漢字時姓在前、不加空格（如「王小明」），其他情況為 First Name、空格、Last Name（如「John Smith」）。 |
 | 有統一編號，沒有地址 | 開立有統一編號的發票，存入綠界電子發票載具。 |
 | 有捐贈碼 | 捐贈。 |
 | 有手機條碼 | 存入手機條碼載具。 |
@@ -1220,7 +1220,7 @@ WHMCS 8.2 以上，於後台「Billing → Transactions List」點選交易編�
 | 個人：手機條碼載具 | 手機條碼。 |
 | 個人：自然人憑證載具 | 自然人憑證條碼。 |
 | 捐贈 | 由「捐贈機構」設定的清單選擇，或選擇「其他機構」並輸入捐贈碼。 |
-| 公司 | 統一編號，並可填寫發票抬頭（60 字以內）。未填寫時使用 Company Name，再未填時為客戶姓名。 |
+| 公司 | 統一編號，並可填寫發票抬頭（60 字以內）。未填寫時使用 Company Name，再未填時為客戶姓名（組合方式見「買方資料」）。 |
 
 - 僅儲存所選用途的內容，其他用途的欄位不採用。清單不預先選取任何機構，未選擇時不儲存。
 - 表單的 HTML 由模組產生，含內嵌的樣式與指令碼，欄位名稱皆以 `ecpay_` 開頭、`id` 皆以 `ecpay-` 開頭；指令碼僅用於隱藏其他用途的欄位。瀏覽器停用 JavaScript，或站台的內容安全政策不允許內嵌指令碼時，欄位全部顯示，仍可儲存。
@@ -1263,7 +1263,7 @@ WHMCS 8.2 以上，於後台「Billing → Transactions List」點選交易編�
 {if $ecpayChoiceForm}{$ecpayChoiceForm nofilter}{/if}
 ```
 
-- `{$ecpayChoiceForm}` 為整個區塊的 HTML：樣式、標題、儲存結果、返回帳單的連結、獨立的 `<form>` 與指令碼，與電子發票頁的表單相同。內容已跳脫，須以 `nofilter` 輸出。區塊的 `id` 為 `ecpay-choice`，外觀可由佈景以 `.ecpay-choice-block`、`.ecpay-choice` 等類別調整，結構無法由佈景變更。
+- `{$ecpayChoiceForm}` 為整個區塊的 HTML：樣式、標題、儲存結果、返回帳單的連結、獨立的 `<form>` 與指令碼，與電子發票頁的表單相同。內容已跳脫，須以 `nofilter` 輸出。區塊的 `id` 為 `ecpay-choice`，外觀可由佈景以 `.ecpay-choice-block`、`.ecpay-choice` 等類別調整，結構無法由佈景變更。網址的片段為 `#ecpay-choice` 時，區塊的指令碼於頁面載入完成後將畫面捲動至區塊；區塊上方保留 `scroll-margin-top: 1rem`，頁首有固定的導覽列時可由佈景以 `#ecpay-choice` 選擇器加大。
 - 變數由 `ClientAreaPageProfile` 與 `ClientAreaPage` hook 提供，僅於功能開啟、位置為帳戶資料頁、客戶已登入且登入的使用者可修改帳戶資料時存在。
 - 表單送出至模組的頁面（`index.php?m=ecpay_invoice`），處理後以 HTTP 303 轉回 `clientarea.php?action=details#ecpay-choice`，不經過帳戶資料頁原有的儲存流程。儲存結果與未儲存時的輸入內容暫存於登入階段，轉回後於區塊內顯示一次。
 - 儲存前檢查登入的使用者（Users）：帳戶擁有者、具有 `profile`（Modify Master Account Profile）權限的使用者，以及以 Login as Owner 登入的管理員可儲存；其餘情況與無法判斷時不儲存。位置為電子發票頁時不檢查此權限。
