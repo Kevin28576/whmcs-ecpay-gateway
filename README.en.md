@@ -994,7 +994,7 @@ The settings of "ECPay Overview" (Addon Modules → Configure) provide "Monthly 
 
 ### Action permissions
 
-The settings of both addon modules provide "Administrator Roles allowed to perform actions" (可執行操作的 Administrator Role). Once Administrator Role names are entered, only these roles may perform the actions on the pages of that module; other roles can only view. When left blank, there is no restriction.
+The settings of both addon modules provide "Administrator Roles allowed to perform actions" (可執行操作的 Administrator Role). Once Administrator Role names are entered, only these roles may perform the actions on the pages of that module; other roles can only view. When left blank, there is no restriction; when the setting has content but no role name can be recognized (for example only commas, or a name longer than 100 characters), or the setting cannot be read, no role may perform actions and a notice is shown at the top of the page.
 
 | Module | Restricted actions |
 |---|---|
@@ -1124,6 +1124,7 @@ Other points:
 
 - An invoice has only one Queued or Issued record at a time. An e-invoice can be issued for the invoice again only after the e-invoice is voided or issuing has failed.
 - The RelateNumber is fixed when the record is created and reused on retries. Before a retry, the module [queries the e-invoice](https://developers.ecpay.com.tw/7923/) at ECPay by RelateNumber; when the e-invoice is already issued, it is recorded and not issued again.
+- When an e-invoice is issued again for an invoice whose issuing has failed (automatically after payment, or by invoice ID on the admin page), the latest failed record of the same merchant and its RelateNumber are reused instead of creating a new record; when ECPay replies that the RelateNumber is duplicated, the e-invoice found by query is recorded and no second e-invoice is issued. When the invoice has other failed records for the same merchant, their RelateNumbers are queried first (up to 5 records): an e-invoice that is issued and not voided is recorded under that record, and when a query cannot be completed nothing is issued and the record is retried later.
 - When the connection fails, ECPay has no usable number range or requests are rate limited, the record stays Queued and is retried at intervals of 5 minutes, 15 minutes, 1 hour, 6 hours and 24 hours; when the 6th attempt still fails, the record is marked as Failed.
 - When the buyer details are invalid or ECPay replies with another error, the record is marked as Failed directly, and the reason is shown on the admin page.
 - The invoice must be Paid when the e-invoice is issued. When the invoice has been refunded or cancelled after queuing, the e-invoice is not issued.
@@ -1230,7 +1231,7 @@ With "Show e-invoices in the client area" checked:
 
 The template of the list page is at `modules/addons/ecpay_invoice/templates/invoices.tpl`. The page does not show the random code.
 
-E-invoice data is provided to users who can operate the client account; the module does not additionally check the individual permissions of users (Users). For the permissions of the issuing method form, see [Location of the form](#location-of-the-form).
+The e-invoice list and `{$ecpayInvoice}` are provided only to users (Users) who may view invoices: the account owner, users with the `invoices` (View & Pay Invoices) permission, and administrators logged in through Login as Owner. They are not provided in any other case or when the permission cannot be determined, and the list page shows an explanation instead. For the permissions of the issuing method form, see [Location of the form](#location-of-the-form).
 
 ### Client choice of issuing method
 
@@ -1288,12 +1289,12 @@ Before the account details page is selected, the content below must be added to 
 - `{$ecpayChoiceForm}` is the HTML of the whole block: styles, heading, save result, the link back to the invoice, a separate `<form>` and the script. It is identical to the form on the e-invoice page. The content is already escaped and must be output with `nofilter`. The `id` of the block is `ecpay-choice`; themes can adjust the appearance through classes such as `.ecpay-choice-block` and `.ecpay-choice`, but cannot change the structure. When the URL fragment is `#ecpay-choice`, the script of the block scrolls the page to the block after the page has loaded; the block keeps `scroll-margin-top: 1rem`, which a theme with a fixed header can increase through the `#ecpay-choice` selector.
 - The variable is provided by the `ClientAreaPageProfile` and `ClientAreaPage` hooks. It exists only when the feature is enabled, the location is the account details page, a client is logged in and the logged-in user may modify the account details.
 - The form is submitted to the page of the module (`index.php?m=ecpay_invoice`), which then redirects with HTTP 303 to `clientarea.php?action=details#ecpay-choice`; the save handling of the account details page itself is not involved. The save result, and the entered content when nothing was saved, are kept in the session and shown once in the block after the redirect.
-- The logged-in user (Users) is checked before saving: the account owner, users with the `profile` (Modify Master Account Profile) permission, and administrators logged in through Login as Owner may save. Nothing is saved in any other case or when the permission cannot be determined. The permission is not checked when the location is the e-invoice page.
+- The logged-in user (Users) is checked before saving: the account owner, users with the `profile` (Modify Master Account Profile) permission, and administrators logged in through Login as Owner may save. Nothing is saved in any other case or when the permission cannot be determined. The permission is checked for both locations; when the location is the e-invoice page, a user without the permission sees neither the form nor the saved choice, and the page shows an explanation instead.
 - ECPay is not queried when the page is displayed.
 
 ### Issuing method on the invoice page
 
-With "Allow clients to choose the issuing method in the client area" checked, the invoice page (`viewinvoice.tpl`) can use the template variable `{$ecpayInvoiceChoice}`, which holds the issuing method that the e-invoice of the invoice will use. The variable is not affected by "Show e-invoices in the client area" and is provided only when all of the following hold: the logged-in client owns the invoice, the invoice is Unpaid, and no e-invoice has been issued for the invoice.
+With "Allow clients to choose the issuing method in the client area" checked, the invoice page (`viewinvoice.tpl`) can use the template variable `{$ecpayInvoiceChoice}`, which holds the issuing method that the e-invoice of the invoice will use. The variable is not affected by "Show e-invoices in the client area" and is provided only when all of the following hold: the logged-in client owns the invoice, the logged-in user may view invoices (same condition as in [Client area](#client-area)), the invoice is Unpaid, and no e-invoice has been issued for the invoice.
 
 | Field | Content |
 |---|---|
@@ -1312,7 +1313,7 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 - When the client has not saved a choice, the text is the result of the rules in [Buyer details](#buyer-details), determined in the same way as when the e-invoice is issued. When the details do not meet the issuing conditions, the text is "An e-invoice cannot be issued with the current details. Update the preference".
 - The title shown with a tax ID is the name actually used on the e-invoice: the title entered by the client, the Company Name or the client name. A donation code listed in "Donation recipients" is shown with the name of the organisation. Only the last 4 characters of a citizen digital certificate barcode are shown.
 - ECPay is not queried when the variable is produced. When "Verify mobile barcodes and donation codes before issuing" is enabled and the number is not found at issue time, the actual issuing method follows that setting and may differ from the text shown here.
-- When the location of the form is the account details page and the logged-in user may not modify the account details, `url` and `action` are empty strings.
+- When the logged-in user may not modify the account details, `url` and `action` are empty strings; this applies to both locations.
 - When the form is opened through this link, a "Back to invoice #ID" link is shown above the form and is kept after a successful or unsuccessful save. The invoice ID in the URL must be a positive integer and the invoice must belong to the logged-in client; otherwise the link is not shown.
 - The text is shown in Traditional Chinese, Simplified Chinese, Japanese or English according to the language of the client.
 
@@ -1324,14 +1325,14 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 - Notification content is parsed directly from the raw request and does not use input values processed by WHMCS; notifications with duplicate fields, an invalid format or oversized content are rejected.
 - A notification must match the configured Merchant ID, and the order must have been created by the same payment method.
 - The invoice ID is taken from a field that is written when the order is created and protected by the CheckMacValue; it is not derived from the trade number.
-- The order form and the notifications use the same keys, and the form content is visible to the client; content that carries order-creation fields is not treated as a notification even when its CheckMacValue is correct.
+- The order form and the notifications use the same keys, and the form content is visible to the client; content that carries order-creation fields is not treated as a notification even when its CheckMacValue is correct. Field names are compared without regard to case; content with duplicate fields whose names differ only in case, or with a field value containing text of the form `&name=`, is not processed either.
 - Simulated payment notifications (`SimulatePaid=1`) are not credited and mark only transactions of the same Merchant ID. Test-mode notifications are logged only and are credited only when "Allow crediting in test mode" is checked.
 - The test-mode keys are public, so anyone can produce a notification with a correct CheckMacValue. With "Allow crediting in test mode" checked, a payment or payment-details notification is processed only when all of the following hold; otherwise the reply is `0|Unknown Trade` and nothing is credited, stored or mailed: the module recorded the trade number when it generated the payment form, and the invoice ID, Merchant ID and amount all match the record; the invoice is currently assigned to the payment method that received the notification; and, while the transaction has not been credited, the invoice is Unpaid. Scheduled and admin queries likewise confirm the payment method assigned to the invoice before crediting in test mode. The 10 most recent payment-form records are kept per invoice and payment method and are cleared after 30 days. An invoice that meets these conditions can still be marked Paid for the form amount by anyone holding the test keys, so on a production site a test-mode payment method must not be offered to clients and client invoices must not be assigned to it.
 - When ECPay's public test merchant or test keys are entered without test mode enabled, the module treats the payment method as not configured: no payment button is shown, no notification is accepted, no query is sent and no refund is made.
 - The credited amount is the amount actually received as reported by ECPay and must be an integer greater than 0.
 - Each transaction is credited only once. This covers resent notifications, notifications that arrive at the same time, a payment found by a notification and a scheduled query at the same time, and notifications resent after the payment record is deleted in the admin area. While another notification is still being credited, the notification endpoint replies `0|Processing` and ECPay resends the notification; the resent notification receives `1|OK`.
 - Payment details and extra payment information are format-checked before they are stored and fully escaped when displayed. Extra payment information keeps only fields such as the last four card digits and the authorization code; the first six card digits are not stored.
-- For notifications that fail verification, only a few fields are logged, and only letters and digits are kept; requests whose CheckMacValue has an invalid format are not logged.
+- For notifications that fail verification, only a few fields are logged, and only letters and digits are kept; requests whose CheckMacValue has an invalid format are not logged. At most 60 entries per hour are logged for each payment method; once the limit is reached nothing more is logged within that hour, and the response is unchanged.
 - The source IPs of notifications can additionally be restricted.
 
 ### Scheduled query and refunds
@@ -1398,7 +1399,7 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 - The barcode image endpoint accepts only GET and HEAD, does not read transaction data and does not use the ECPay keys. It responds with 404 when the signature does not match, the payment deadline has passed or a parameter is malformed. The barcode content is limited to characters that Code 39 can encode, with a maximum of 20 characters.
 - Program files other than the notification endpoints and the barcode image endpoint cannot be executed directly by URL.
 
-Each request that fails verification but resembles a notification leaves one entry in the Gateway Log, which helps in tracing problems such as incorrectly set keys. To guard against large numbers of requests, set a rate limit on the notification paths in the WAF or CDN.
+Requests that fail verification but resemble a notification leave entries in the Gateway Log, which helps in tracing problems such as incorrectly set keys; at most 60 entries per hour are kept for each payment method, and further requests are answered as usual without being logged. To guard further against large numbers of requests, set a rate limit on the notification paths in the WAF or CDN.
 
 ## Limitations
 
@@ -1527,7 +1528,6 @@ The following items are not yet fully verified in an actual environment; confirm
 - The Simplified Chinese, Japanese and English text, including the English admin text and this document, has not been proofread by native speakers. Confirm on a test site whether the names of the built-in WHMCS language files match the table under Client-facing languages.
 - PHP 7.1 and earlier, and PHP 8.7 and later.
 - MySQL and MariaDB versions other than those listed above. The automated tests use SQLite, MariaDB (10.11.20, 11.4.14, 11.8.9) and MySQL (8.0.46, 8.4.13, 9.7.4, 26.10.0).
-- The syntax check, static analysis and release workflows of GitHub Actions (`.github/workflows/`) have not been run on GitHub. The commands of each syntax check step were run one by one on PHP 7.2 to 8.6, and the static analysis was run on PHP 8.4; the steps that check out the source, install PHP and PHPStan and create the Release were not run.
 
 ## Database tables
 

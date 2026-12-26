@@ -19,7 +19,7 @@ if (!defined('WHMCS')) {
 final class UpdateCheck
 {
     /** 本模組的版本。 */
-    public const VERSION = '1.0.0';
+    public const VERSION = '1.0.1';
 
     public const REPOSITORY = 'Kevin28576/whmcs-ecpay-gateway';
 
