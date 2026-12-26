@@ -212,19 +212,31 @@ final class Config
      */
     public static function values(PDO $pdo): array
     {
-        $values = [];
+        return self::read($pdo) ?? [];
+    }
+
+    /**
+     * WHMCS 儲存的 addon 模組設定值。模組未啟用時為空陣列，無法讀取時為 null。
+     *
+     * @return array<string, string>|null
+     */
+    public static function read(PDO $pdo): ?array
+    {
         try {
             $statement = $pdo->prepare('SELECT setting, value FROM tbladdonmodules WHERE module = ?');
-            if ($statement !== false && $statement->execute([self::MODULE])) {
-                foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                    $values[(string) $row['setting']] = (string) $row['value'];
-                }
+            if ($statement === false || !$statement->execute([self::MODULE])) {
+                return null;
             }
-        } catch (\Throwable) {
-            $values = [];
-        }
 
-        return $values;
+            $values = [];
+            foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $values[(string) $row['setting']] = (string) $row['value'];
+            }
+
+            return $values;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public function isConfigured(): bool

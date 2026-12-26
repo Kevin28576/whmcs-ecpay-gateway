@@ -202,11 +202,11 @@ final class Diagnostics
      */
     private function invoice(): array
     {
-        try {
-            $config = Invoice\Config::fromWhmcs($this->pdo);
-        } catch (\Throwable) {
+        $values = Invoice\Config::read($this->pdo);
+        if ($values === null) {
             return ['configured: unknown'];
         }
+        $config = Invoice\Config::fromArray($values);
 
         return [
             'configured: ' . self::flag($config->isConfigured()),
