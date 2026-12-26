@@ -31,6 +31,9 @@ final class CallbackHandler
 
     private const UNVERIFIED_LOG_STATE = 'rejected:';
 
+    /** 測試模式下通過檢查碼的通知另行計數，上限相同。 */
+    private const TEST_LOG_STATE = 'tested:';
+
     /**
      * 僅出現在建單請求的欄位（小寫）。
      *
@@ -515,9 +518,9 @@ final class CallbackHandler
      * 未通過驗證的通知僅記錄部分欄位，且只保留英數字。
      *
      * @param array<string, string> $post
-     * @param bool $limited 是否計入每小時的筆數上限；已達上限時不記錄
+     * @param bool $tested 測試模式下通過檢查碼的通知；與未通過驗證的請求分開計數
      */
-    private function logUnverified(array $post, string $status, bool $limited = true): void
+    private function logUnverified(array $post, string $status, bool $tested = false): void
     {
         // 缺少檢查碼或交易編號的請求不記錄。
         if (preg_match('/\A[0-9A-Fa-f]{64}\z/', $post[CheckMacValue::FIELD] ?? '') !== 1
@@ -526,14 +529,13 @@ final class CallbackHandler
             return;
         }
 
-        if ($limited) {
-            $count = $this->countUnverified();
-            if ($count > self::UNVERIFIED_LOG_MAX_PER_HOUR) {
-                return;
-            }
-            if ($count === self::UNVERIFIED_LOG_MAX_PER_HOUR) {
-                $status .= '（未通過驗證的請求已達每小時 ' . self::UNVERIFIED_LOG_MAX_PER_HOUR . ' 筆的紀錄上限，本小時內不再記錄）';
-            }
+        $count = $this->countLogged($tested ? self::TEST_LOG_STATE : self::UNVERIFIED_LOG_STATE);
+        if ($count > self::UNVERIFIED_LOG_MAX_PER_HOUR) {
+            return;
+        }
+        if ($count === self::UNVERIFIED_LOG_MAX_PER_HOUR) {
+            $status .= '（' . ($tested ? '測試模式的通知' : '未通過驗證的請求') . '已達每小時 '
+                . self::UNVERIFIED_LOG_MAX_PER_HOUR . ' 筆的紀錄上限，本小時內不再記錄）';
         }
 
         $data = [];
@@ -558,7 +560,7 @@ final class CallbackHandler
     {
         // 測試金鑰為公開資訊，測試模式下通過檢查碼的通知不代表來自綠界。
         if ($this->settings->testMode) {
-            $this->logUnverified($post, $status, false);
+            $this->logUnverified($post, $status, true);
 
             return;
         }
@@ -579,18 +581,20 @@ final class CallbackHandler
     }
 
     /**
-     * 本小時內未通過驗證而記錄的筆數（含本次）。無法計數時回傳 0，不限制。
+     * 本小時內以部分欄位記錄的筆數（含本次）。無法計數時回傳 0，不限制。
      *
      * 每個付款方式一筆狀態紀錄，內容為「小時序號:筆數」。
+     *
+     * @param string $prefix 狀態名稱的前綴
      */
-    private function countUnverified(): int
+    private function countLogged(string $prefix): int
     {
         if ($this->state === null) {
             return 0;
         }
 
         try {
-            $name = self::UNVERIFIED_LOG_STATE . $this->settings->method->module();
+            $name = $prefix . $this->settings->method->module();
             $hour = intdiv($this->now, 3600);
             $parts = explode(':', (string) $this->state->get($name), 2);
             $count = count($parts) === 2 && $parts[0] === (string) $hour ? (int) $parts[1] : 0;
