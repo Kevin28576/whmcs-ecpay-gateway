@@ -39,7 +39,8 @@ final class Callback
                 TradeStore::fromWhmcs(),
                 new WhmcsLedger($module, (string) ($params['name'] ?? $module)),
                 new WhmcsMailer(),
-                Alerts::forSettings($settings)
+                Alerts::forSettings($settings),
+                StateStore::fromWhmcs()
             );
 
             // 以連線來源位址為準，不採用轉送標頭。

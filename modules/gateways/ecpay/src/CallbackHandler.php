@@ -26,6 +26,11 @@ final class CallbackHandler
 
     private const LOG_VALUE_MAX = 200;
 
+    /** 未通過驗證的請求，每個付款方式每小時寫入 Gateway Log 的筆數上限。 */
+    public const UNVERIFIED_LOG_MAX_PER_HOUR = 60;
+
+    private const UNVERIFIED_LOG_STATE = 'rejected:';
+
     /**
      * 僅出現在建單請求的欄位（小寫）。
      *
@@ -36,6 +41,9 @@ final class CallbackHandler
     private const CHECKOUT_ONLY_FIELDS = [
         'choosepayment', 'totalamount', 'returnurl', 'encrypttype', 'merchanttradedate', 'itemname',
     ];
+
+    /** 處理中的通知的時間。 */
+    private int $now = 0;
 
     private const UNVERIFIED_LOG_FIELDS = [
         'MerchantID', 'MerchantTradeNo', 'TradeNo', 'RtnCode', 'TradeAmt',
@@ -48,6 +56,7 @@ final class CallbackHandler
         private readonly Ledger $ledger,
         private readonly ?Mailer $mailer = null,
         private readonly ?Alerts $alerts = null,
+        private readonly ?StateStore $state = null,
     ) {
     }
 
@@ -56,6 +65,8 @@ final class CallbackHandler
      */
     public function handle(string $kind, string $rawBody, int $now, string $remoteAddr = ''): string
     {
+        $this->now = $now;
+
         $post = FormBody::parse($rawBody);
         if ($post === null) {
             return '0|Bad Request';
@@ -504,14 +515,25 @@ final class CallbackHandler
      * 未通過驗證的通知僅記錄部分欄位，且只保留英數字。
      *
      * @param array<string, string> $post
+     * @param bool $limited 是否計入每小時的筆數上限；已達上限時不記錄
      */
-    private function logUnverified(array $post, string $status): void
+    private function logUnverified(array $post, string $status, bool $limited = true): void
     {
         // 缺少檢查碼或交易編號的請求不記錄。
         if (preg_match('/\A[0-9A-Fa-f]{64}\z/', $post[CheckMacValue::FIELD] ?? '') !== 1
             || preg_match('/\A[0-9A-Za-z]{1,20}\z/', $post['MerchantTradeNo'] ?? '') !== 1
         ) {
             return;
+        }
+
+        if ($limited) {
+            $count = $this->countUnverified();
+            if ($count > self::UNVERIFIED_LOG_MAX_PER_HOUR) {
+                return;
+            }
+            if ($count === self::UNVERIFIED_LOG_MAX_PER_HOUR) {
+                $status .= '（未通過驗證的請求已達每小時 ' . self::UNVERIFIED_LOG_MAX_PER_HOUR . ' 筆的紀錄上限，本小時內不再記錄）';
+            }
         }
 
         $data = [];
@@ -536,7 +558,7 @@ final class CallbackHandler
     {
         // 測試金鑰為公開資訊，測試模式下通過檢查碼的通知不代表來自綠界。
         if ($this->settings->testMode) {
-            $this->logUnverified($post, $status);
+            $this->logUnverified($post, $status, false);
 
             return;
         }
@@ -553,6 +575,34 @@ final class CallbackHandler
             $this->ledger->log($data, $status);
         } catch (\Throwable) {
             // 紀錄寫入失敗不影響處理結果
+        }
+    }
+
+    /**
+     * 本小時內未通過驗證而記錄的筆數（含本次）。無法計數時回傳 0，不限制。
+     *
+     * 每個付款方式一筆狀態紀錄，內容為「小時序號:筆數」。
+     */
+    private function countUnverified(): int
+    {
+        if ($this->state === null) {
+            return 0;
+        }
+
+        try {
+            $name = self::UNVERIFIED_LOG_STATE . $this->settings->method->module();
+            $hour = intdiv($this->now, 3600);
+            $parts = explode(':', (string) $this->state->get($name), 2);
+            $count = count($parts) === 2 && $parts[0] === (string) $hour ? (int) $parts[1] : 0;
+            if ($count > self::UNVERIFIED_LOG_MAX_PER_HOUR) {
+                return $count;
+            }
+
+            $this->state->put($name, $hour . ':' . ($count + 1), $this->now);
+
+            return $count + 1;
+        } catch (\Throwable) {
+            return 0;
         }
     }
 
