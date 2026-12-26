@@ -19,6 +19,7 @@ if (!defined('WHMCS')) {
  *
  * 每筆紀錄於建立時決定自訂編號（RelateNumber），重試時沿用。
  * 結果不明的請求於下次處理前先向綠界查詢，已開立即登錄，不重複開立。
+ * 開立失敗的帳單再次開立時沿用原紀錄與自訂編號，並先查詢該帳單其他失敗紀錄的自訂編號。
  *
  * @see https://developers.ecpay.com.tw/7896/
  * @see https://developers.ecpay.com.tw/7906/
@@ -33,6 +34,9 @@ final class Issuer
     private const RETRY_SECONDS = [300, 900, 3600, 21600, 86400];
 
     private const LOCK_SECONDS = 120;
+
+    /** 開立前查詢同一張帳單其他失敗紀錄的筆數上限。 */
+    private const EARLIER_LOOKUPS = 5;
 
     private const RTN_NOT_FOUND = 2;
     private const RTN_DUPLICATE_RELATE = 5070357;
@@ -96,14 +100,16 @@ final class Issuer
         }
 
         $days = $delayed ? $this->config->delayDays : 0;
-        $id = $this->store->enqueue(
-            $invoiceId,
-            $this->relateNumber($invoiceId, $now),
-            $this->config->merchantId,
-            $now,
-            $days > 0 ? $now + $days * 86400 : null,
-            $days > 0 ? AdminText::zh('付款後 %d 日開立。', $days) : ''
-        );
+        $nextTryAt = $days > 0 ? $now + $days * 86400 : null;
+        $note = $days > 0 ? AdminText::zh('付款後 %d 日開立。', $days) : '';
+
+        // 先前開立失敗的紀錄可能已於綠界開立（結果不明）：沿用該筆紀錄與自訂編號，不另建一筆。
+        $failed = $this->store->failedFor($invoiceId, $this->config->merchantId, 1);
+        if ($failed !== []) {
+            $id = $this->store->requeue($failed[0]['id'], $invoiceId, $now, $nextTryAt, $note) ? $failed[0]['id'] : null;
+        } else {
+            $id = $this->store->enqueue($invoiceId, $this->relateNumber($invoiceId, $now), $this->config->merchantId, $now, $nextTryAt, $note);
+        }
         if ($id === null) {
             return self::no(AdminText::t('此帳單已有待開立或已開立的發票。'));
         }
@@ -497,6 +503,14 @@ final class Issuer
             }
         }
 
+        // 同一張帳單其他開立失敗的紀錄：綠界已依其自訂編號開立且未作廢時，由該筆紀錄登錄，不另開一張。
+        foreach ($this->store->failedFor($record['invoiceId'], $this->config->merchantId, self::EARLIER_LOOKUPS) as $earlier) {
+            $found = $this->lookup($earlier['relateNumber'], $now);
+            if ($found !== null && self::string($found['IIS_Invalid_Status'] ?? null) !== '1') {
+                return $this->handOver($record, $earlier, $found, $now);
+            }
+        }
+
         $invoice = $this->data->invoice($record['invoiceId']);
         if ($invoice === null) {
             throw new Rejected(AdminText::zh('查無此帳單。'));
@@ -666,6 +680,25 @@ final class Issuer
         }
 
         return $result;
+    }
+
+    /**
+     * 綠界已依同一張帳單另一筆失敗紀錄的自訂編號開立：本筆列為失敗，由該筆紀錄登錄發票。
+     *
+     * @param array<string, mixed> $record
+     * @param array<string, mixed> $earlier
+     * @param array<string, mixed> $found
+     *
+     * @return array{ok: bool, message: string}
+     */
+    private function handOver(array $record, array $earlier, array $found, int $now): array
+    {
+        $this->store->markFailed($record['id'], AdminText::zh('綠界已有此帳單的發票，由紀錄 #%d 登錄。', $earlier['id']), $now);
+        if (!$this->store->requeue($earlier['id'], $record['invoiceId'], $now)) {
+            return self::no($this->shown(static fn (): string => AdminText::t('此帳單已有其他待開立或已開立的發票。')));
+        }
+
+        return $this->adopt($this->store->find($earlier['id']) ?? $earlier, $found, $now);
     }
 
     /**

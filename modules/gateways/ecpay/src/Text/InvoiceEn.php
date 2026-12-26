@@ -139,6 +139,7 @@ final class InvoiceEn
         '此筆不是待開立狀態，或正在處理中。' => 'This record is not Queued, or is being processed.',
         '查無此紀錄。' => 'Record not found.',
         '此帳單已有其他待開立或已開立的發票。' => 'This invoice already has another Queued or Issued e-invoice.',
+        '綠界已有此帳單的發票，由紀錄 #%d 登錄。' => 'ECPay already holds an e-invoice for this invoice; it is recorded under record #%d.',
         '請填寫作廢原因。' => 'Enter a void reason.',
         '此發票有未作廢或待買方同意的折讓，請先作廢或取消該折讓。' => 'This e-invoice has allowances that are not voided or are awaiting buyer consent. Void or cancel them first.',
         '此筆正在處理中，請稍後再試。' => 'This record is being processed. Try again later.',

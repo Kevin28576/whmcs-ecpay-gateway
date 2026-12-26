@@ -15,7 +15,7 @@ if (!defined('WHMCS')) {
  * 電子發票紀錄表與折讓紀錄表。
  *
  * 同一張帳單同時間僅能有一筆待開立或已開立的紀錄，由 active_key 的唯一索引限制；
- * 開立失敗或作廢後清除 active_key，該帳單即可再次開立。
+ * 開立失敗或作廢後清除 active_key，該帳單即可再次開立；開立失敗後再次開立時沿用原紀錄與自訂編號。
  */
 final class Store
 {
@@ -288,20 +288,40 @@ final class Store
     }
 
     /**
-     * 將開立失敗的紀錄改回待開立。
+     * 將開立失敗的紀錄改回待開立，自訂編號不變。
+     *
+     * 綠界以自訂編號判斷重複：先前的請求已開立時，再次開立會得到重複的回覆，並依查詢結果登錄。
      *
      * @return bool 該帳單已有其他待開立或已開立的紀錄，或此筆不是失敗狀態時回傳 false
      */
-    public function requeue(int $id, int $invoiceId, int $now): bool
+    public function requeue(int $id, int $invoiceId, int $now, ?int $nextTryAt = null, string $message = ''): bool
     {
         $statement = $this->write(
             'UPDATE ' . self::TABLE . '
                 SET status = ?, active_key = ?, attempts = 0, message = ?, next_try_at = ?, locked_until = NULL, updated_at = ?
               WHERE id = ? AND status = ?',
-            [self::QUEUED, (string) $invoiceId, '', $now, $now, $id, self::FAILED]
+            [self::QUEUED, (string) $invoiceId, self::message($message), $nextTryAt ?? $now, $now, $id, self::FAILED]
         );
 
         return $statement !== null && $statement->rowCount() === 1;
+    }
+
+    /**
+     * 帳單於指定特店開立失敗的紀錄，由新到舊。
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function failedFor(int $invoiceId, string $merchantId, int $limit = 5): array
+    {
+        $this->ensureTables();
+        $rows = $this->run(
+            'SELECT * FROM ' . self::TABLE . '
+              WHERE invoice_id = ? AND merchant_id = ? AND status = ?
+              ORDER BY id DESC LIMIT ' . max(1, min($limit, 20)),
+            [$invoiceId, $merchantId, self::FAILED]
+        )->fetchAll(PDO::FETCH_ASSOC);
+
+        return array_map(self::record(...), $rows);
     }
 
     /**
