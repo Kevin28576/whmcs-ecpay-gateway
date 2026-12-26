@@ -185,7 +185,7 @@ final class Diagnostics
                 default => 'signed',
             },
             'custom webhook retry: ' . self::flag($on(Webhook::RETRY_SETTING)),
-            'operator roles: ' . (Operators::parse($values[Operators::SETTING] ?? '') === [] ? 'any' : 'restricted'),
+            'operator roles: ' . Operators::state($values[Operators::SETTING] ?? ''),
             'webhook categories: ' . ($categories === [] ? 'none' : implode(',', $categories)),
             'webhook digest: ' . (Digest::mode($values['WebhookDigest'] ?? null) ?: 'off'),
             'paid webhook: ' . self::flag(MonthlyNotice::enabled($values[PaidNotice::SETTING] ?? null)),
@@ -222,7 +222,7 @@ final class Diagnostics
             'notify failure: ' . self::flag($config->notifyFailure),
             'notify refund: ' . self::flag($config->notifyRefund),
             'notify tracks: ' . self::flag($config->notifyTracks),
-            'operator roles: ' . ($config->operatorRoles === '' || Operators::parse($config->operatorRoles) === [] ? 'any' : 'restricted'),
+            'operator roles: ' . Operators::state($config->operatorRoles),
         ];
     }
 
