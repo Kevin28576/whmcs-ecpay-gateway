@@ -834,7 +834,7 @@ The "Diagnostic report" tab of the overview page generates a plain-text report t
 |---|---|
 | Environment | The versions of the module, PHP, WHMCS and the database, whether the required PHP extensions are loaded, and whether `includes/hooks/ecpay.php` exists. |
 | `[gateways]` | Each active payment method: whether test mode is on, whether the keys are set, whether the notification endpoint files are present, the switches of the optional features and alerts, and the number of distinct Merchant IDs in use. |
-| `[overview addon]`, `[invoice addon]` | The state of each setting of the two addon modules. The webhook URL, Telegram and the heartbeat URL are shown only as not set, set or malformed; the custom webhook additionally states whether requests are signed. |
+| `[overview addon]`, `[invoice addon]` | The state of each setting of the two addon modules. The webhook URL, Telegram and the heartbeat URL are shown only as not set, set or malformed; the custom webhook additionally states whether requests are signed. When the settings of the e-invoice module cannot be read, `[invoice addon]` lists only `configured: unknown`. |
 | `[state]` | The time of the last cron run, the heartbeat result, the time of the last notification received, the numbers of hosts checked and unreachable in the latest [outbound connection check](#outbound-connection-check), and the recent numbers of issues, discrepancies and webhook messages. |
 | `[tables]` | The number of rows in each table of the module and the number per status; a table that does not exist is shown as `missing`. |
 | `[schema]` | The structure of each table of the module: whether all columns are present; on MySQL or MariaDB, also whether all indexes are present and the collation of the table. Missing columns and indexes are listed by name. |
@@ -874,7 +874,7 @@ The "Setup wizard" tab of the overview page lists the seven steps from installat
 | 4. ECPay notifications | Whether the notification URL has a format with which orders can be created (a domain name without a port), whether each payment method has received a notification from ECPay, and the result of the latest [notification URL test](#notification-url-test). |
 | 5. Cron | When the WHMCS cron last ran, and the setting and last result of the [cron heartbeat URL](#cron-stall-detection). |
 | 6. Optional features | Whether scheduled query, admin notification e-mails, daily reconciliation, credit card funding reconciliation, payment deadline reminders, expiry notices, Webhook and Telegram notifications, payment notifications, the daily digest e-mail, the monthly report e-mail, the new version notice and e-invoices are enabled. |
-| 7. Go-live check | A summary of the items of steps 1 to 5 that remain, and the payment methods and e-invoices still in test mode. |
+| 7. Go-live check | A summary of the items of steps 1 to 5 that remain, and the payment methods and e-invoices still in test mode. When a real payment has been recorded in the production environment (through a payment notification or the scheduled query; transactions of the public test merchants and transactions that received a simulated payment notification are excluded), the time and payment method of the most recent one are listed; otherwise a suggestion to confirm with a small real payment is shown, which does not affect the status of the step. |
 
 - Each item is marked "Done", "Needs attention", "To confirm" or "Note". "Needs attention" marks items that must be completed before go-live; "To confirm" marks items the module cannot determine, such as when no notification has been received yet; the items of step 6 are all optional and are never marked as needing attention.
 - While steps 1 to 5 contain items marked "Needs attention", the top of the overview page shows a notice and an "Open setup wizard" link; once all are completed the notice is no longer shown, and the wizard remains available through the "Setup wizard" tab.
@@ -994,7 +994,7 @@ The settings of "ECPay Overview" (Addon Modules → Configure) provide "Monthly 
 
 ### Action permissions
 
-The settings of both addon modules provide "Administrator Roles allowed to perform actions" (可執行操作的 Administrator Role). Once Administrator Role names are entered, only these roles may perform the actions on the pages of that module; other roles can only view. When left blank, there is no restriction; when the setting has content but no role name can be recognized (for example only commas, or a name longer than 100 characters), or the setting cannot be read, no role may perform actions and a notice is shown at the top of the page.
+The settings of both addon modules provide "Administrator Roles allowed to perform actions" (可執行操作的 Administrator Role). Once Administrator Role names are entered, only these roles may perform the actions on the pages of that module; other roles can only view. When left blank, there is no restriction; when the setting has content but no role name can be recognized (for example only commas, or a name longer than 100 characters), no role may perform actions and a notice is shown at the top of the page; the same applies when the overview module cannot read its settings. The settings of the e-invoice page are passed in by WHMCS and are not read separately.
 
 | Module | Restricted actions |
 |---|---|
@@ -1332,7 +1332,7 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 - The credited amount is the amount actually received as reported by ECPay and must be an integer greater than 0.
 - Each transaction is credited only once. This covers resent notifications, notifications that arrive at the same time, a payment found by a notification and a scheduled query at the same time, and notifications resent after the payment record is deleted in the admin area. While another notification is still being credited, the notification endpoint replies `0|Processing` and ECPay resends the notification; the resent notification receives `1|OK`.
 - Payment details and extra payment information are format-checked before they are stored and fully escaped when displayed. Extra payment information keeps only fields such as the last four card digits and the authorization code; the first six card digits are not stored.
-- For notifications that fail verification, only a few fields are logged, and only letters and digits are kept; requests whose CheckMacValue has an invalid format are not logged. At most 60 entries per hour are logged for each payment method; once the limit is reached nothing more is logged within that hour, and the response is unchanged.
+- For notifications that fail verification, only a few fields are logged, and only letters and digits are kept; requests whose CheckMacValue has an invalid format are not logged. At most 60 entries per hour are logged for each payment method; once the limit is reached nothing more is logged within that hour, and the response is unchanged. In test mode, notifications that pass CheckMacValue verification are logged in the same way and counted separately, with the same limit.
 - The source IPs of notifications can additionally be restricted.
 
 ### Scheduled query and refunds
@@ -1399,7 +1399,7 @@ With "Allow clients to choose the issuing method in the client area" checked, th
 - The barcode image endpoint accepts only GET and HEAD, does not read transaction data and does not use the ECPay keys. It responds with 404 when the signature does not match, the payment deadline has passed or a parameter is malformed. The barcode content is limited to characters that Code 39 can encode, with a maximum of 20 characters.
 - Program files other than the notification endpoints and the barcode image endpoint cannot be executed directly by URL.
 
-Requests that fail verification but resemble a notification leave entries in the Gateway Log, which helps in tracing problems such as incorrectly set keys; at most 60 entries per hour are kept for each payment method, and further requests are answered as usual without being logged. To guard further against large numbers of requests, set a rate limit on the notification paths in the WAF or CDN.
+Requests that fail verification but resemble a notification leave entries in the Gateway Log, which helps in tracing problems such as incorrectly set keys; at most 60 entries per hour are kept for each payment method, and further requests are answered as usual without being logged; notifications in test mode are counted separately, with the same limit. To guard further against large numbers of requests, set a rate limit on the notification paths in the WAF or CDN.
 
 ## Limitations
 
