@@ -27,13 +27,14 @@ final class CallbackHandler
     private const LOG_VALUE_MAX = 200;
 
     /**
-     * 僅出現在建單請求的欄位。
+     * 僅出現在建單請求的欄位（小寫）。
      *
      * 建單表單與通知使用同一組金鑰，且表單內容對客戶可見；
      * 含有這些欄位的請求視為建單表單，檢查碼正確也不處理。
+     * 檢查碼的計算不分大小寫，欄位名稱以小寫比對。
      */
     private const CHECKOUT_ONLY_FIELDS = [
-        'ChoosePayment', 'TotalAmount', 'ReturnURL', 'EncryptType', 'MerchantTradeDate', 'ItemName',
+        'choosepayment', 'totalamount', 'returnurl', 'encrypttype', 'merchanttradedate', 'itemname',
     ];
 
     private const UNVERIFIED_LOG_FIELDS = [
@@ -89,9 +90,15 @@ final class CallbackHandler
             return '0|MerchantID Error';
         }
 
-        foreach (self::CHECKOUT_ONLY_FIELDS as $name) {
-            if (isset($post[$name])) {
+        foreach ($post as $name => $value) {
+            if (in_array(strtolower((string) $name), self::CHECKOUT_ONLY_FIELDS, true)) {
                 $this->logUnverified($post, '拒絕：內容為建單表單，非綠界通知');
+
+                return '0|Invalid Field';
+            }
+            // 檢查碼的來源字串以「&名稱=值」串接且不跳脫：值含有此形式時，同一檢查碼可對應不同的欄位組合。
+            if (preg_match('/&[A-Za-z][A-Za-z0-9_]{0,39}=/', $value) === 1) {
+                $this->logUnverified($post, '拒絕：欄位值含有欄位分隔的內容');
 
                 return '0|Invalid Field';
             }

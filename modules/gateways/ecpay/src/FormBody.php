@@ -32,6 +32,7 @@ final class FormBody
         }
 
         $fields = [];
+        $seen = [];
         foreach (explode('&', $raw) as $pair) {
             if ($pair === '') {
                 continue;
@@ -41,13 +42,14 @@ final class FormBody
             $name = urldecode($parts[0]);
             $value = isset($parts[1]) ? urldecode($parts[1]) : '';
 
-            // 欄位名稱僅限英數字與底線，且不得重複。
+            // 欄位名稱僅限英數字與底線，且不得重複；僅大小寫不同亦視為重複。
             if (preg_match('/\A[A-Za-z][A-Za-z0-9_]{0,39}\z/', $name) !== 1) {
                 return null;
             }
-            if (array_key_exists($name, $fields)) {
+            if (isset($seen[strtolower($name)])) {
                 return null;
             }
+            $seen[strtolower($name)] = true;
             if (strlen($value) > $maxValueBytes || preg_match('//u', $value) !== 1) {
                 return null;
             }
