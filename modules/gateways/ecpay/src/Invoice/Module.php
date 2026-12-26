@@ -52,6 +52,7 @@ final class Module
 
     /** WHMCS 的使用者權限：修改帳戶資料。 */
     private const PROFILE_PERMISSION = 'profile';
+    private const INVOICES_PERMISSION = 'invoices';
 
     /**
      * @return array<string, mixed>
@@ -583,6 +584,9 @@ final class Module
      * 表單的位置為帳戶資料頁時，此頁不顯示表單，僅處理該表單的送出：
      * 儲存結果暫存於登入階段，並回傳 redirect（帳戶資料頁的網址），由呼叫端轉址。
      *
+     * 發票列表僅提供給可檢視帳單的使用者，表單僅提供給可修改帳戶資料的使用者；
+     * 不符時不顯示內容、不儲存，並於頁面說明原因。
+     *
      * @param array<mixed> $post
      * @param string       $raw   原始的請求內容
      * @param array<mixed> $query 網址的參數
@@ -601,20 +605,27 @@ final class Module
         $listed = false;
         $choice = null;
         $moved = null;
+        $notices = [];
         try {
             $pdo = \WHMCS\Database\Capsule::connection()->getPdo();
             $config = Config::fromWhmcs($pdo);
-            $listed = $config->clientArea;
             $clientId = self::clientId();
+            $data = new WhmcsData($pdo);
+
+            $listed = $config->clientArea;
+            if ($listed && $clientId > 0 && !self::mayViewInvoices($data, $clientId)) {
+                $listed = false;
+                $notices[] = Lang::get($locale, 'invoice_denied');
+            }
 
             if ($config->clientChoice && $clientId > 0) {
-                $data = new WhmcsData($pdo);
                 $form = self::choiceForm($pdo, $config, $clientId);
                 $fields = $post === [] && $raw === '' ? [] : self::posted($post, $raw);
                 $invoiceId = self::ownInvoice($data, $query, $clientId);
+                $mayEdit = self::mayEditProfile($data, $clientId);
 
                 if ($config->choicePlace === Config::PLACE_DETAILS) {
-                    $result = $form->submit($clientId, $fields, $locale, $now, self::mayEditProfile($data, $clientId));
+                    $result = $form->submit($clientId, $fields, $locale, $now, $mayEdit);
                     if ($result !== null) {
                         $_SESSION[self::FLASH] = ['client' => $clientId, 'time' => $now] + $result;
 
@@ -625,8 +636,12 @@ final class Module
                         'label' => Lang::get($locale, 'choice_moved_link'),
                         'url' => self::detailsUrl(0),
                     ];
-                } else {
+                } elseif ($mayEdit) {
                     $choice = $form->view($clientId, $fields, $locale, $now, $invoiceId);
+                } else {
+                    // 不可修改帳戶資料的使用者：不儲存，也不顯示表單與已儲存的內容。
+                    $result = $form->submit($clientId, $fields, $locale, $now, false);
+                    $notices[] = $result === null ? Lang::get($locale, 'choice_denied') : $result['notice']['message'];
                 }
             }
             if ($listed && $clientId > 0) {
@@ -656,6 +671,7 @@ final class Module
                 'ecpayChoice' => $choice,
                 'ecpayChoiceForm' => $choice['html'] ?? '',
                 'ecpayChoiceMoved' => $moved,
+                'ecpayNotices' => $notices,
             ],
         ];
     }
@@ -702,6 +718,8 @@ final class Module
     /**
      * ClientAreaPageViewInvoice：提供帳單頁樣板可用的資料。
      *
+     * 僅提供給帳單所屬的客戶，且登入的使用者可檢視帳單。
+     *
      * - ecpayInvoice：帳單已開立的發票；「於客戶中心顯示發票」開啟時提供。
      * - ecpayInvoiceChoice：Unpaid 且尚未開立發票的帳單目前的開立方式；
      *   「客戶可於客戶中心選擇開立方式」開啟時提供。不向綠界查詢。
@@ -729,7 +747,7 @@ final class Module
         $clientId = self::clientId();
         $data = new WhmcsData($pdo);
         $invoice = $clientId > 0 ? $data->invoice($invoiceId) : null;
-        if ($invoice === null || $invoice['clientId'] !== $clientId) {
+        if ($invoice === null || $invoice['clientId'] !== $clientId || !self::mayViewInvoices($data, $clientId)) {
             return [];
         }
 
@@ -751,7 +769,7 @@ final class Module
     /**
      * 帳單頁顯示的目前開立方式。判斷方式與開立發票時相同；資料不符開立條件時，文字為重新設定的提示。
      *
-     * 表單的位置為帳戶資料頁且登入的使用者不可修改帳戶資料時，url 與 action 為空字串。
+     * 登入的使用者不可修改帳戶資料時，url 與 action 為空字串。
      *
      * @return array{label: string, text: string, url: string, action: string}|null
      */
@@ -768,8 +786,10 @@ final class Module
             $text = Lang::get($locale, 'choice_line_invalid');
         }
 
-        if ($config->choicePlace === Config::PLACE_DETAILS) {
-            $url = self::mayEditProfile($data, $clientId) ? self::detailsUrl($invoiceId) : '';
+        if (!self::mayEditProfile($data, $clientId)) {
+            $url = '';
+        } elseif ($config->choicePlace === Config::PLACE_DETAILS) {
+            $url = self::detailsUrl($invoiceId);
         } else {
             $url = ChoiceForm::url($invoiceId) . '#' . ChoiceHtml::ANCHOR;
         }
@@ -853,15 +873,27 @@ final class Module
         return [['ok' => ($flash['notice']['ok'] ?? false) === true, 'message' => $flash['notice']['message']], $entered];
     }
 
+    /** 登入的使用者是否可修改該客戶的帳戶資料（profile 權限）。 */
+    private static function mayEditProfile(WhmcsData $data, int $clientId): bool
+    {
+        return self::permitted($data, $clientId, self::PROFILE_PERMISSION);
+    }
+
+    /** 登入的使用者是否可檢視該客戶的帳單（invoices 權限）。 */
+    private static function mayViewInvoices(WhmcsData $data, int $clientId): bool
+    {
+        return self::permitted($data, $clientId, self::INVOICES_PERMISSION);
+    }
+
     /**
-     * 登入的使用者是否可修改該客戶的帳戶資料。
+     * 登入的使用者對該客戶帳戶是否具有指定的權限。
      *
-     * 帳戶擁有者與具有 profile 權限的使用者可修改；管理員以 Login as Owner 登入時視為可修改。
+     * 帳戶擁有者具有全部權限；管理員以 Login as Owner 登入時視為具有權限。
      * 無法判斷時回傳 false。
      *
      * @see https://classdocs.whmcs.com/9.0/WHMCS/Authentication/CurrentUser.html
      */
-    private static function mayEditProfile(WhmcsData $data, int $clientId): bool
+    private static function permitted(WhmcsData $data, int $clientId, string $permission): bool
     {
         if (!class_exists('\\WHMCS\\Authentication\\CurrentUser')) {
             return false;
@@ -873,7 +905,7 @@ final class Module
             if (
                 is_object($user)
                 && is_numeric($user->id ?? null)
-                && $data->userPermitted((int) $user->id, $clientId, self::PROFILE_PERMISSION)
+                && $data->userPermitted((int) $user->id, $clientId, $permission)
             ) {
                 return true;
             }

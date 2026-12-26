@@ -1,5 +1,9 @@
 {* 客戶中心的電子發票頁：發票列表與開立方式表單。變數由 ecpay_invoice_clientarea() 提供。 *}
-{if $ecpayListed || (!$ecpayChoiceForm && !$ecpayChoiceMoved)}
+{foreach $ecpayNotices as $line}
+    <p class="ecpay-invoice-notice">{$line|escape}</p>
+{/foreach}
+
+{if $ecpayListed || (!$ecpayChoiceForm && !$ecpayChoiceMoved && !$ecpayNotices)}
     {if $ecpayInvoices}
         <div class="table-responsive">
             <table class="table table-striped">
