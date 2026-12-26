@@ -87,6 +87,28 @@ PHP 版本低於 8.1 時，模組不載入其餘程式：Payment Gateways 設定
 
 升級時直接覆蓋檔案（含 `includes/hooks/ecpay.php`）。資料表 `mod_ecpay_trades` 與 `mod_ecpay_state` 於首次使用時自動建立，由舊版升級時自動補上新增的欄位。
 
+### 驗證下載的檔案
+
+各版本的壓縮檔於 [Releases](https://github.com/Kevin28576/whmcs-ecpay-gateway/releases) 提供，由 GitHub Actions 自該版本的標籤打包，並附上下列檔案：
+
+| 檔案 | 內容 |
+|---|---|
+| `whmcs-ecpay-gateway-<版本>.zip` | 模組檔案，內容對應 WHMCS 的根目錄。 |
+| `whmcs-ecpay-gateway-<版本>.zip.sha256` | 壓縮檔的 SHA-256，同時列於該版本的說明。 |
+| `whmcs-ecpay-gateway-<版本>.zip.sig` | 發布金鑰對壓縮檔的簽章（ECDSA P-256、SHA-256）。 |
+
+公鑰為儲存庫的 [`.github/release-signing-key.pem`](.github/release-signing-key.pem)。將壓縮檔、`.sha256`、`.sig` 與公鑰置於同一目錄後執行：
+
+```
+sha256sum --check whmcs-ecpay-gateway-1.0.0.zip.sha256
+openssl dgst -sha256 -verify release-signing-key.pem -signature whmcs-ecpay-gateway-1.0.0.zip.sig whmcs-ecpay-gateway-1.0.0.zip
+```
+
+- 第一行顯示 `OK`、第二行顯示 `Verified OK` 時，檔案與發布時相同，且由持有發布金鑰者簽章。
+- Windows 可用 `Get-FileHash -Algorithm SHA256` 取得雜湊值後與 `.sha256` 的內容比對；`openssl` 可使用 Git for Windows 內附的版本。
+- 公鑰請由儲存庫取得，不使用與壓縮檔一同取得的其他來源。
+- 另可用 GitHub CLI 確認壓縮檔由本儲存庫的 GitHub Actions 產生：`gh attestation verify whmcs-ecpay-gateway-1.0.0.zip -R Kevin28576/whmcs-ecpay-gateway`。
+
 ### 從綠界舊版模組升級
 
 檔名與模組名稱與綠界 2021 年發布的 WHMCS 模組相同，覆蓋後會沿用原有的特店編號、HashKey、HashIV，其餘設定請重新檢查（超商代碼的繳費期限單位為分鐘）。舊版的 `modules/gateways/ecpay/ecpay.php` 已不再使用，請刪除。

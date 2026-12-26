@@ -19,6 +19,8 @@ desktop.ini
 .env.*
 *.key
 *.pem
+# 發布檔的簽章公鑰
+!/.github/release-signing-key.pem
 
 # 紀錄
 *.log

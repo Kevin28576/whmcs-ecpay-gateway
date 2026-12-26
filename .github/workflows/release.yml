@@ -4,16 +4,20 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+  # 手動執行時僅打包、簽章並驗證，不建立 Release。
+  workflow_dispatch:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   package:
     name: 打包並建立 Release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -30,21 +34,60 @@ jobs:
           done
           exit $status
 
+      # 版本號取自程式；由標籤觸發時，標籤須與程式內的版本號一致。
+      - name: 版本
+        run: |
+          set -euo pipefail
+          version=$(sed -n "s/.*const VERSION = '\([0-9][0-9.]*\)';.*/\1/p" modules/gateways/ecpay/src/UpdateCheck.php)
+          if [ -z "$version" ]; then
+            echo "無法由 UpdateCheck.php 取得版本號"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "標籤 $GITHUB_REF_NAME 與程式內的版本號 $version 不一致"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
       # 壓縮檔的內容對應 WHMCS 的根目錄，解壓縮後直接上傳即可。
       - name: 打包
         run: |
           set -euo pipefail
-          name="whmcs-ecpay-gateway-${GITHUB_REF_NAME#v}"
+          name="whmcs-ecpay-gateway-$VERSION"
           zip -r -X "$name.zip" modules includes README.md README.en.md CHANGELOG.md LICENSE
           sha256sum "$name.zip" > "$name.zip.sha256"
           echo "PACKAGE=$name.zip" >> "$GITHUB_ENV"
 
-      # 版本說明取自 CHANGELOG.md 中對應版本的段落。
+      # 以儲存庫密鑰 RELEASE_SIGNING_KEY（PEM 格式的私鑰）簽章，
+      # 並以儲存庫內的公鑰驗證，確認兩者相符。
+      - name: 簽章
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "尚未設定儲存庫密鑰 RELEASE_SIGNING_KEY"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/release-signing.key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          openssl dgst -sha256 -sign "$key" -out "$PACKAGE.sig" "$PACKAGE"
+          openssl dgst -sha256 -verify .github/release-signing-key.pem -signature "$PACKAGE.sig" "$PACKAGE"
+          sha256sum --check "$PACKAGE.sha256"
+
+      - name: 來源證明
+        if: github.ref_type == 'tag'
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ env.PACKAGE }}
+
+      # 版本說明取自 CHANGELOG.md 中對應版本的段落，其後附上雜湊值與驗證方式。
       - name: 版本說明
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          awk -v version="$version" '
+          awk -v version="$VERSION" '
             /^## / {
               rest = substr($0, 4 + length(version))
               found = (index($0, "## " version) == 1 && rest !~ /^[0-9.]/)
@@ -53,16 +96,29 @@ jobs:
             found { print }
           ' CHANGELOG.md > notes.md
           if [ ! -s notes.md ]; then
-            echo "CHANGELOG.md 沒有 $version 的段落"
+            echo "CHANGELOG.md 沒有 $VERSION 的段落"
             exit 1
           fi
+          hash=$(cut -d ' ' -f 1 "$PACKAGE.sha256")
+          {
+            echo
+            echo "### 檔案驗證"
+            echo
+            echo "| 檔案 | SHA-256 |"
+            echo "|---|---|"
+            echo "| \`$PACKAGE\` | \`$hash\` |"
+            echo
+            echo "\`$PACKAGE.sig\` 為發布金鑰對壓縮檔的簽章，公鑰為儲存庫的 [\`.github/release-signing-key.pem\`](https://github.com/$GITHUB_REPOSITORY/blob/main/.github/release-signing-key.pem)。驗證方式見 [README 的「驗證下載的檔案」](https://github.com/$GITHUB_REPOSITORY/blob/main/README.md#驗證下載的檔案)。"
+          } >> notes.md
+          echo "$PACKAGE  $hash"
 
       - name: 建立 Release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" "$PACKAGE" "$PACKAGE.sha256" \
+          gh release create "$GITHUB_REF_NAME" "$PACKAGE" "$PACKAGE.sha256" "$PACKAGE.sig" \
             --title "$GITHUB_REF_NAME" \
             --notes-file notes.md \
             --verify-tag

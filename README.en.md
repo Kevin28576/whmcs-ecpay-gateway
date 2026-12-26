@@ -87,6 +87,28 @@ When the PHP version is below 8.1, the module does not load the rest of its code
 
 To upgrade, overwrite the files (including `includes/hooks/ecpay.php`). The tables `mod_ecpay_trades` and `mod_ecpay_state` are created automatically on first use, and new columns are added automatically when upgrading from an earlier version.
 
+### Verifying the download
+
+The archive of each version is published under [Releases](https://github.com/Kevin28576/whmcs-ecpay-gateway/releases). It is packaged by GitHub Actions from the tag of that version and comes with the following files:
+
+| File | Content |
+|---|---|
+| `whmcs-ecpay-gateway-<version>.zip` | The module files, laid out to match the WHMCS root directory. |
+| `whmcs-ecpay-gateway-<version>.zip.sha256` | The SHA-256 of the archive, also listed in the notes of that version. |
+| `whmcs-ecpay-gateway-<version>.zip.sig` | The signature of the archive made with the release key (ECDSA P-256, SHA-256). |
+
+The public key is [`.github/release-signing-key.pem`](.github/release-signing-key.pem) in the repository. Place the archive, `.sha256`, `.sig` and the public key in the same directory and run:
+
+```
+sha256sum --check whmcs-ecpay-gateway-1.0.0.zip.sha256
+openssl dgst -sha256 -verify release-signing-key.pem -signature whmcs-ecpay-gateway-1.0.0.zip.sig whmcs-ecpay-gateway-1.0.0.zip
+```
+
+- When the first line reports `OK` and the second reports `Verified OK`, the file is identical to the published one and was signed by the holder of the release key.
+- On Windows, `Get-FileHash -Algorithm SHA256` returns the hash to compare with the content of `.sha256`; the `openssl` bundled with Git for Windows can be used.
+- Obtain the public key from the repository, not from another source that came with the archive.
+- The GitHub CLI can additionally confirm that the archive was produced by GitHub Actions of this repository: `gh attestation verify whmcs-ecpay-gateway-1.0.0.zip -R Kevin28576/whmcs-ecpay-gateway`.
+
 ### Upgrading from the legacy ECPay module
 
 The file names and module names are the same as those of the WHMCS module ECPay released in 2021. After the files are overwritten, the existing Merchant ID, HashKey and HashIV are kept; the other settings must be checked again (the payment deadline of convenience store codes is in minutes). The legacy `modules/gateways/ecpay/ecpay.php` is no longer used and should be deleted.
