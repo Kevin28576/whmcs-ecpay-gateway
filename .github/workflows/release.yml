@@ -12,12 +12,10 @@ permissions:
   contents: read
 
 jobs:
-  # 打包：不具寫入權限，也不使用簽章金鑰。
-  package:
-    name: 打包
+  # 語法檢查：與打包分開，安裝 PHP 的 Action 不接觸壓縮檔。
+  check:
+    name: 語法檢查
     runs-on: ubuntu-latest
-    outputs:
-      package: ${{ steps.pack.outputs.package }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -35,6 +33,16 @@ jobs:
             php -l "$file" > /dev/null || status=1
           done
           exit $status
+
+  # 打包：僅使用 GitHub 提供的 Action，不具寫入權限，也不使用簽章金鑰。
+  package:
+    name: 打包
+    needs: check
+    runs-on: ubuntu-latest
+    outputs:
+      package: ${{ steps.pack.outputs.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # 版本號取自程式；由標籤觸發時，標籤須與程式內的版本號一致。
       - name: 版本
