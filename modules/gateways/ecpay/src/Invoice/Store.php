@@ -439,7 +439,11 @@ final class Store
         return is_array($row) ? self::allowance($row) : null;
     }
 
-    /** 已開立與待買方同意的折讓金額合計。 */
+    /**
+     * 已開立與待買方同意的折讓金額合計。
+     *
+     * @phpstan-impure
+     */
     public function allowanceTotal(int $recordId): int
     {
         return $this->allowanceTotals([$recordId])[$recordId] ?? 0;

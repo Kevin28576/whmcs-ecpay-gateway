@@ -263,6 +263,13 @@ final class Followup
             return self::no(AdminText::t('此筆正在處理中，請稍後再試。'));
         }
 
+        // 取得鎖定後再確認一次：檢查與鎖定之間可能已有折讓寫入。
+        if ($this->store->allowanceTotal($id) > 0) {
+            $this->store->release($id, $now);
+
+            return self::no(AdminText::t('此發票有未作廢或待買方同意的折讓，無法註銷重開。'));
+        }
+
         try {
             $reply = $this->api->call($this->config, Api::VOID_REISSUE, [
                 'VoidModel' => ['InvoiceNo' => $record['invoiceNo'], 'VoidReason' => $reason],
