@@ -662,7 +662,9 @@ final class Overview
         $keys = (new KeyCheck($state, new EcpayApi(new CurlHttpClient(self::KEY_CONNECT_TIMEOUT, self::KEY_TIMEOUT))))
             ->limited($now, $verify && function_exists('curl_init') ? self::KEY_CHECKS : 0);
 
-        return new SetupGuide($settings, $state, $values, $invoice, $root, $table, $keys);
+        $paid = static fn (): ?array => $store->latestPaid(Settings::publicTestMerchants());
+
+        return new SetupGuide($settings, $state, $values, $invoice, $root, $table, $keys, null, $paid);
     }
 
     /**

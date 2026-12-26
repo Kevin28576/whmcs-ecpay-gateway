@@ -333,6 +333,8 @@ final class OverviewEn
         '測試模式開立的發票不具效力。上線前於 Addon Modules 的設定取消「測試模式」，並填寫正式的發票金鑰。' => 'E-invoices issued in test mode are not valid. Before go-live, clear "Test mode" under Addon Modules and enter the production e-invoice keys.',
         '電子發票為正式環境' => 'E-invoices are in production',
         '上線後請以小額實際付款一筆，確認通知送達、帳單自動轉為 Paid。' => 'After go-live, make one small real payment to confirm that the notification arrives and the invoice changes to Paid automatically.',
+        '正式環境已有實際付款入帳' => 'A real payment has been recorded in the production environment',
+        '最近一次入帳：%1$s（%2$s）。另可於總覽頁的「設定清單」與測試站的設定比對。' => 'Most recent payment: %1$s (%2$s). The "Settings list" on the overview page can also be compared with the test site.',
         '另可於總覽頁的「設定清單」與測試站的設定比對。' => 'The "Settings list" on the overview page can also be compared with the test site.',
         '上線檢查' => 'Go-live check',
         '切換至正式環境前的確認事項。標示為待處理的項目全部完成後，即可對外收款。' => 'Items to confirm before switching to production. Once every item marked as needing attention is complete, payments can be accepted.',

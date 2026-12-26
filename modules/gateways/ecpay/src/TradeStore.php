@@ -1044,6 +1044,32 @@ final class TradeStore
     }
 
     /**
+     * 最近一筆已入帳的交易，不含收過模擬付款通知的交易。沒有交易或資料表不存在時回傳 null。
+     *
+     * @param list<string> $excluded 不計入的特店編號
+     *
+     * @return array{gateway: string, at: int}|null
+     */
+    public function latestPaid(array $excluded = []): ?array
+    {
+        $skip = $excluded === [] ? '' : ' AND merchant_id NOT IN (' . implode(', ', array_fill(0, count($excluded), '?')) . ')';
+
+        $rows = $this->select(
+            'SELECT gateway, COALESCE(paid_at, updated_at) AS booked_at
+               FROM ' . self::TABLE . '
+              WHERE status = ? AND simulated_at IS NULL' . $skip . '
+              ORDER BY COALESCE(paid_at, updated_at) DESC
+              LIMIT 1',
+            [self::STATUS_PAID, ...$excluded]
+        );
+        if ($rows === null || $rows === []) {
+            return null;
+        }
+
+        return ['gateway' => (string) $rows[0]['gateway'], 'at' => (int) $rows[0]['booked_at']];
+    }
+
+    /**
      * WHMCS 的退款交易（tblaccounts 的 amountout 大於 0 者），依付款方式與帳單的幣別彙總。
      *
      * @param string       $from     交易日期的起點（含），格式同 tblaccounts 的 date 欄位

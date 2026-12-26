@@ -54,6 +54,7 @@ final class SetupGuide
      * @param string                           $tableState 交易紀錄表的狀態，見 TradeStore::tableState()；無法檢查時為空字串
      * @param (\Closure(Settings): ?string)|null $keyStatus 金鑰驗證的結果，見 KeyCheck；尚無結果時回傳 null
      * @param (\Closure(string): bool)|null    $loaded     PHP 擴充是否已載入，預設為 extension_loaded()
+     * @param (\Closure(): ?array{gateway: string, at: int})|null $lastPaid 正式環境最近一筆已入帳的交易，見 TradeStore::latestPaid()；沒有時回傳 null
      */
     public function __construct(
         private readonly \Closure $settings,
@@ -64,6 +65,7 @@ final class SetupGuide
         private readonly string $tableState,
         private readonly ?\Closure $keyStatus = null,
         private readonly ?\Closure $loaded = null,
+        private readonly ?\Closure $lastPaid = null,
     ) {
     }
 
@@ -579,12 +581,19 @@ final class SetupGuide
                 : self::item(self::OK, AdminText::t('電子發票為正式環境'));
         }
 
-        $items[] = self::item(
-            self::INFO,
-            AdminText::t('上線後請以小額實際付款一筆，確認通知送達、帳單自動轉為 Paid。'),
-            AdminText::t('另可於總覽頁的「設定清單」與測試站的設定比對。'),
-            AdminText::t('建議')
-        );
+        $paid = $this->lastPaid();
+        $items[] = $paid === null
+            ? self::item(
+                self::INFO,
+                AdminText::t('上線後請以小額實際付款一筆，確認通知送達、帳單自動轉為 Paid。'),
+                AdminText::t('另可於總覽頁的「設定清單」與測試站的設定比對。'),
+                AdminText::t('建議')
+            )
+            : self::item(
+                self::OK,
+                AdminText::t('正式環境已有實際付款入帳'),
+                AdminText::t('最近一次入帳：%1$s（%2$s）。另可於總覽頁的「設定清單」與測試站的設定比對。', self::time($paid['at']), $paid['label'])
+            );
 
         return [
             'title' => AdminText::t('上線檢查'),
@@ -595,6 +604,31 @@ final class SetupGuide
                 ['href' => self::ADDONS_PAGE, 'label' => 'Addon Modules'],
             ],
         ];
+    }
+
+    /**
+     * 正式環境最近一筆已入帳的交易；沒有或無法讀取時回傳 null。
+     *
+     * @return array{at: int, label: string}|null
+     */
+    private function lastPaid(): ?array
+    {
+        try {
+            $paid = $this->lastPaid === null ? null : ($this->lastPaid)();
+        } catch (\Throwable) {
+            $paid = null;
+        }
+        if ($paid === null || $paid['at'] < 1) {
+            return null;
+        }
+
+        try {
+            $label = PaymentMethod::fromModule($paid['gateway'])->adminLabel();
+        } catch (\Throwable) {
+            $label = $paid['gateway'];
+        }
+
+        return ['at' => $paid['at'], 'label' => $label];
     }
 
     /**
