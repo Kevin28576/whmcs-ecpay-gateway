@@ -114,7 +114,6 @@ final class OverviewEn
         '近 24 小時的對帳差異' => 'Discrepancies in the last 24 hours',
         '對帳差異' => 'Discrepancies',
         '今日開立' => 'Issued today',
-        '發票待開立／開立失敗／待處理' => 'E-invoices Queued / Failed / Needs attention',
         '開啟總覽' => 'Open overview',
         '時間為臺灣時間，%s 更新。' => 'Times are in Taiwan time. Updated %s.',
         '綠界 ECPay 交易紀錄' => 'ECPay transactions',
