@@ -198,8 +198,8 @@ final class Digest
         $n = static fn (mixed $value): string => number_format(is_int($value) ? $value : 0);
 
         $rows = [
-            '已入帳' => $n($data['paidCount'] ?? 0) . ' 筆／NT$ ' . $n($data['paidAmount'] ?? 0),
-            '已取號未繳（目前）' => $n($data['openCount'] ?? 0) . ' 筆／NT$ ' . $n($data['openAmount'] ?? 0),
+            '已入帳' => $n($data['paidCount'] ?? 0) . ' 筆/NT$ ' . $n($data['paidAmount'] ?? 0),
+            '已取號未繳（目前）' => $n($data['openCount'] ?? 0) . ' 筆/NT$ ' . $n($data['openAmount'] ?? 0),
             '退款待確認（目前）' => $n($data['refundCount'] ?? 0) . ' 筆',
             '最後收到通知' => ($data['notifiedAt'] ?? 0) > 0 ? self::time((int) $data['notifiedAt']) : '尚未收到',
             '異常事件' => $n(count($events)) . ' 則',
@@ -209,8 +209,8 @@ final class Digest
         $invoice = $data['invoice'] ?? null;
         if (is_array($invoice)) {
             $rows['開立的發票' . (($invoice['testMode'] ?? false) === true ? '（測試模式）' : '')] = $n($invoice['issued'] ?? 0) . ' 張';
-            $rows['發票待開立／開立失敗／待處理（目前）'] = $n($invoice['queued'] ?? 0) . '／' . $n($invoice['failed'] ?? 0)
-                . '／' . $n($invoice['attention'] ?? 0);
+            $rows['發票待開立/開立失敗/待處理（目前）'] = $n($invoice['queued'] ?? 0) . '/' . $n($invoice['failed'] ?? 0)
+                . '/' . $n($invoice['attention'] ?? 0);
         }
 
         $html = '<p>近 24 小時的綠界交易摘要，截至 ' . $at . '（臺灣時間）。</p>'

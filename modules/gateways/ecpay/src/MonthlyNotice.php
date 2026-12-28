@@ -156,8 +156,8 @@ final class MonthlyNotice
                     $amounts[] = MonthlyReport::money((string) $currency, $refund['amount']);
                 }
 
-                return '已入帳 ' . $n($row['count']) . ' 筆／NT$ ' . $n($row['amount'])
-                    . ($count === 0 ? '' : '；退款 ' . $n($count) . ' 筆／' . implode('、', $amounts));
+                return '已入帳 ' . $n($row['count']) . ' 筆/NT$ ' . $n($row['amount'])
+                    . ($count === 0 ? '' : '；退款 ' . $n($count) . ' 筆/' . implode('、', $amounts));
             };
 
             $html .= '<table cellpadding="4" cellspacing="0" border="0">';
