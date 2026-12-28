@@ -106,7 +106,7 @@ final class Widget
             return '<div class="widget-content-padded">' . AdminText::t('尚無交易紀錄。') . '</div>';
         }
 
-        $html = '<div class="widget-content-padded"><div style="display:flex;gap:12px">'
+        $html = '<div class="widget-content-padded"><div style="display:flex;flex-wrap:wrap;gap:6px 12px">'
             . self::figure('paid', self::PAID_COLOR, AdminText::t('今日已入帳'), self::count($data, 'paidAmount'), self::count($data, 'paidCount'))
             . self::figure('open', self::OPEN_COLOR, AdminText::t('已取號未繳'), self::count($data, 'openAmount'), self::count($data, 'openCount'))
             . '</div><div style="display:flex;gap:10px;margin-top:14px;text-align:center">'
@@ -142,11 +142,11 @@ final class Widget
             . ' <span class="text-muted small">' . AdminText::t('時間為臺灣時間，%s 更新。', self::time(self::int($data, 'at'))) . '</span></div></div>';
     }
 
-    /** 金額與筆數。 */
+    /** 金額與筆數。兩欄無法並排時改為上下排列。 */
     private static function figure(string $key, string $color, string $label, string $amount, string $count): string
     {
-        return '<div data-key="' . $key . '" style="flex:1;min-width:0">'
-            . '<div style="font-size:2em;line-height:1.2;color:' . $color . '">NT$' . $amount . '</div>'
+        return '<div data-key="' . $key . '" style="flex:1 1 40%">'
+            . '<div style="font-size:2em;line-height:1.2;white-space:nowrap;color:' . $color . '">NT$' . $amount . '</div>'
             . '<div class="small text-muted">' . Checkout::e($label . ' · ' . AdminText::t('%s 筆', $count)) . '</div></div>';
     }
 
