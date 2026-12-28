@@ -773,13 +773,14 @@ After "ECPay Overview" is activated, the WHMCS admin home page (Dashboard) gains
 
 | Item | Content |
 |---|---|
-| Credited today | The count and amount credited since midnight Taiwan time. |
-| Awaiting payment, Refund unconfirmed | The current count and amount of issued payment details that have not expired, and the count of refunds whose result is not yet confirmed. |
+| Credited today | The amount and count credited since midnight Taiwan time. |
+| Awaiting payment, Refund unconfirmed | The current amount and count of issued payment details that have not expired, and the count of refunds whose result is not yet confirmed. |
 | Last notification received | The time of the most recent verified ECPay notification across the payment methods. |
 | Cron last run | The time the WHMCS cron last ran, shown in red when it has not run for more than 2 hours. See [Cron stall detection](#cron-stall-detection). |
-| Issues in the last 24 hours, Discrepancies in the last 24 hours | The number of events listed under [Administrator alerts](#administrator-alerts) (including those whose alert e-mail was not sent, excluding those marked as handled) and the number of discrepancies found by [daily reconciliation](#daily-reconciliation) and [credit card funding reconciliation](#credit-card-funding-reconciliation) (excluding those marked as handled). |
+| Issues, Discrepancies | Within the last 24 hours, the number of events listed under [Administrator alerts](#administrator-alerts) (including those whose alert e-mail was not sent, excluding those marked as handled) and the number of discrepancies found by [daily reconciliation](#daily-reconciliation) and [credit card funding reconciliation](#credit-card-funding-reconciliation) (excluding those marked as handled). |
 | E-invoices | Shown when the [E-invoices](#e-invoices) addon module is configured. The number of e-invoices issued today and the Queued, Failed and Needs attention counts, each linked to the corresponding filter. |
 
+- The amounts are shown at the top and the counts below them. The Refund unconfirmed, Issues, Discrepancies, Failed and Needs attention counts are shown in red when greater than 0.
 - The widget only reads the tables of the module and sends no requests to ECPay; WHMCS caches the data for 5 minutes.
 - The widget is visible only to administrator roles with the "View Income Totals" permission and can be hidden from the widget menu of the Dashboard.
 
