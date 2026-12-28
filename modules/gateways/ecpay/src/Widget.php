@@ -16,6 +16,11 @@ if (!defined('WHMCS')) {
 final class Widget
 {
     private const OVERVIEW_LINK = 'addonmodules.php?module=ecpay_overview';
+    private const PAID_COLOR = '#5cb85c';
+    private const OPEN_COLOR = '#f0ad4e';
+    private const WARN_COLOR = '#d9534f';
+    private const IDLE_COLOR = '#aaa';
+    private const RULE_COLOR = '#ddd';
 
     /**
      * @param (\Closure(int): ?array{stats: array{queued: int, failed: int, issued: int, issuedAmount: int, void: int, attention: int}, tracks: ?string, testMode: bool})|null $invoices
@@ -101,48 +106,73 @@ final class Widget
             return '<div class="widget-content-padded">' . AdminText::t('尚無交易紀錄。') . '</div>';
         }
 
-        $rows = [
-            [AdminText::t('今日已入帳'), AdminText::t('%1$s 筆／NT$ %2$s', self::count($data, 'paidCount'), self::count($data, 'paidAmount')), false],
-            [AdminText::t('已取號未繳'), AdminText::t('%1$s 筆／NT$ %2$s', self::count($data, 'openCount'), self::count($data, 'openAmount')), false],
-            [AdminText::t('退款待確認'), AdminText::t('%s 筆', self::count($data, 'refundCount')), self::int($data, 'refundCount') > 0],
-            [AdminText::t('最後收到通知'), self::int($data, 'notifiedAt') > 0 ? self::time(self::int($data, 'notifiedAt')) : AdminText::t('尚未收到'), false],
-            [
-                AdminText::t('排程最後執行'),
-                self::int($data, 'cronAt') > 0 ? self::time(self::int($data, 'cronAt')) : AdminText::t('尚無紀錄'),
-                self::int($data, 'cronAt') > 0 && self::int($data, 'at') - self::int($data, 'cronAt') > Heartbeat::STALE_SECONDS,
-            ],
-            [AdminText::t('近 24 小時的異常事件'), AdminText::t('%s 則', self::count($data, 'alerts')), self::int($data, 'alerts') > 0],
-            [AdminText::t('近 24 小時的對帳差異'), AdminText::t('%s 筆', self::count($data, 'differences')), self::int($data, 'differences') > 0],
-        ];
+        $html = '<div class="widget-content-padded"><div style="display:flex;gap:12px">'
+            . self::figure('paid', self::PAID_COLOR, AdminText::t('今日已入帳'), self::count($data, 'paidAmount'), self::count($data, 'paidCount'))
+            . self::figure('open', self::OPEN_COLOR, AdminText::t('已取號未繳'), self::count($data, 'openAmount'), self::count($data, 'openCount'))
+            . '</div><div style="display:flex;gap:10px;margin-top:14px;text-align:center">'
+            . self::tile('refunds', self::count($data, 'refundCount'), AdminText::t('退款待確認'), self::int($data, 'refundCount'), true)
+            . self::tile('alerts', self::count($data, 'alerts'), AdminText::t('異常事件'), self::int($data, 'alerts'), true, AdminText::t('近 24 小時的異常事件'))
+            . self::tile('differences', self::count($data, 'differences'), AdminText::t('對帳差異'), self::int($data, 'differences'), true, AdminText::t('近 24 小時的對帳差異'))
+            . '</div>';
 
         $invoice = $data['invoice'] ?? null;
         if (is_array($invoice)) {
             $link = 'addonmodules.php?module=' . Invoice\Config::MODULE . '&amp;filter=';
             $cell = static fn (string $key, string $filter): string => self::int($invoice, $key) > 0
-                ? '<a href="' . $link . $filter . '">' . self::count($invoice, $key) . '</a>'
+                ? '<a href="' . $link . $filter . '" style="color:inherit">' . self::count($invoice, $key) . '</a>'
                 : '0';
 
-            $rows[] = [
-                AdminText::t('今日開立的發票') . (($invoice['testMode'] ?? false) === true ? AdminText::t('（測試模式）') : ''),
-                AdminText::t('%s 張', self::count($invoice, 'issued')),
-                false,
-            ];
-            $rows[] = [
-                AdminText::t('發票待開立／開立失敗／待處理'),
-                implode(AdminText::t('／'), [$cell('queued', Invoice\Store::QUEUED), $cell('failed', Invoice\Store::FAILED), $cell('attention', Invoice\Store::ATTENTION)]),
-                self::int($invoice, 'failed') > 0 || self::int($invoice, 'attention') > 0,
-            ];
+            $html .= '<div class="small text-muted" style="margin-top:14px">' . Checkout::e(AdminText::t('電子發票')
+                . (($invoice['testMode'] ?? false) === true ? AdminText::t('（測試模式）') : '')) . '</div>'
+                . '<div style="display:flex;gap:10px;margin-top:6px;text-align:center">'
+                . self::tile('issued', self::count($invoice, 'issued'), AdminText::t('今日開立'), self::int($invoice, 'issued'), false)
+                . self::tile('queued', $cell('queued', Invoice\Store::QUEUED), AdminText::t('待開立'), self::int($invoice, 'queued'), false)
+                . self::tile('failed', $cell('failed', Invoice\Store::FAILED), AdminText::t('開立失敗'), self::int($invoice, 'failed'), true)
+                . self::tile('attention', $cell('attention', Invoice\Store::ATTENTION), AdminText::t('待處理'), self::int($invoice, 'attention'), true)
+                . '</div>';
         }
 
-        $html = '<div class="widget-content-padded"><table class="table table-condensed" style="margin-bottom:8px"><tbody>';
-        foreach ($rows as [$label, $value, $warn]) {
-            $html .= '<tr><td>' . Checkout::e($label) . '</td><td style="text-align:right"' . ($warn ? ' class="text-danger"' : '') . '>'
-                . $value . '</td></tr>';
-        }
+        $stale = self::int($data, 'cronAt') > 0 && self::int($data, 'at') - self::int($data, 'cronAt') > Heartbeat::STALE_SECONDS;
 
-        return $html . '</tbody></table>'
+        return $html . '<div class="small" style="display:flex;gap:12px;margin-top:14px;padding-top:10px;border-top:1px solid #eee">'
+            . self::moment('notified', AdminText::t('最後收到通知'), self::int($data, 'notifiedAt') > 0 ? self::time(self::int($data, 'notifiedAt')) : AdminText::t('尚未收到'), false)
+            . self::moment('cron', AdminText::t('排程最後執行'), self::int($data, 'cronAt') > 0 ? self::time(self::int($data, 'cronAt')) : AdminText::t('尚無紀錄'), $stale)
+            . '</div><div style="margin-top:10px">'
             . '<a class="btn btn-default btn-sm" href="' . self::OVERVIEW_LINK . '">' . AdminText::t('開啟總覽') . '</a>'
-            . ' <span class="text-muted small">' . AdminText::t('時間為臺灣時間，%s 更新。', self::time(self::int($data, 'at'))) . '</span></div>';
+            . ' <span class="text-muted small">' . AdminText::t('時間為臺灣時間，%s 更新。', self::time(self::int($data, 'at'))) . '</span></div></div>';
+    }
+
+    /** 金額與筆數。 */
+    private static function figure(string $key, string $color, string $label, string $amount, string $count): string
+    {
+        return '<div data-key="' . $key . '" style="flex:1;min-width:0">'
+            . '<div style="font-size:2em;line-height:1.2;color:' . $color . '">NT$' . $amount . '</div>'
+            . '<div class="small text-muted">' . Checkout::e($label . ' · ' . AdminText::t('%s 筆', $count)) . '</div></div>';
+    }
+
+    /**
+     * 單一計數。
+     *
+     * @param string $value  已跳脫的內容
+     * @param bool   $alarm  數量大於 0 時是否以警示樣式顯示
+     * @param string $title  滑鼠停留時顯示的說明
+     */
+    private static function tile(string $key, string $value, string $label, int $number, bool $alarm, string $title = ''): string
+    {
+        $warn = $alarm && $number > 0;
+        $style = 'font-size:1.6em;line-height:1.2;' . ($warn ? 'font-weight:bold' : ($number > 0 ? '' : 'color:' . self::IDLE_COLOR));
+
+        return '<div data-key="' . $key . '"' . ($title === '' ? '' : ' title="' . Checkout::e($title) . '"')
+            . ' style="flex:1;min-width:0;padding-top:6px;border-top:2px solid ' . ($warn ? self::WARN_COLOR : self::RULE_COLOR) . '">'
+            . '<div' . ($warn ? ' class="text-danger"' : '') . ' style="' . $style . '">' . $value . '</div>'
+            . '<div class="small text-muted">' . Checkout::e($label) . '</div></div>';
+    }
+
+    /** 時間。 */
+    private static function moment(string $key, string $label, string $value, bool $warn): string
+    {
+        return '<div data-key="' . $key . '" style="flex:1;min-width:0"><div class="text-muted">' . Checkout::e($label) . '</div>'
+            . '<div' . ($warn ? ' class="text-danger"' : '') . '>' . Checkout::e($value) . '</div></div>';
     }
 
     /**
