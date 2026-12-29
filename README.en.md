@@ -1112,11 +1112,14 @@ Other points:
 ### Amounts and items
 
 - The e-invoice amount is the invoice Total rounded to the nearest integer, that is, the amount actually charged after applied credit (Credit) is deducted. No e-invoice is issued for an invoice with an amount of 0, for example an invoice paid in full with credit.
-- An e-invoice is issued for a foreign-currency invoice only when the invoice was collected in TWD through the conversion of this module (see [Foreign-currency invoices](#foreign-currency-invoices)) and the invoice-currency amounts collected add up to the invoice Total. The e-invoice amount is the TWD amount actually charged, and the items are converted proportionally. Foreign-currency invoices collected by other means are not queued.
+- WHMCS 9 records a late fee (Late Fee) on a debit note (Debit Note) and does not add it to the invoice Total. When the invoice has a late fee debit note with the status Closed, the e-invoice amount is the invoice Total plus the late fee, and one more item named "逾期滯納金" (late fee, quantity 1) is listed; when items are combined into a single item, the amount includes the late fee. The late fee is treated as a tax-inclusive amount, and no tax is added to it. Debit notes of other types are not included in the e-invoice amount.
+- When the tax type is "Determined by WHMCS tax", the late fee is always taxable, regardless of the tax flag of the debit note item; with any other setting, the selected tax type applies.
+- In the following cases the e-invoice is not issued and the record is marked Failed, to be handled manually after confirmation: the invoice has a late fee and also a credit note (Credit Note); the debit note of the late fee carries a separate tax amount.
+- An e-invoice is issued for a foreign-currency invoice only when the invoice was collected in TWD through the conversion of this module (see [Foreign-currency invoices](#foreign-currency-invoices)) and the invoice-currency amounts collected add up to the invoice Total (the Total plus the late fee when there is one). The e-invoice amount is the TWD amount actually charged, and the items are converted proportionally. Foreign-currency invoices collected by other means are not queued.
 - When a foreign-currency invoice is refunded, the refunded amount is converted to TWD by the ratio of the e-invoice amount to the invoice amount and used for the notice described in [E-invoices after a refund](#e-invoices-after-a-refund).
 - E-invoices are also issued for Add Funds invoices after payment.
 - When items are listed individually, taxable items priced exclusive of tax are converted to tax-inclusive amounts, discounts are listed as items with negative amounts, and the rounding difference between the item total and the e-invoice amount is added to the item with the largest amount.
-- Items are always combined into a single item in the following cases: the invoice has credit applied; the invoice has no item with a non-zero amount; the difference between the item total and the e-invoice amount exceeds a rounding difference; there are more than 999 items.
+- Items are always combined into a single item in the following cases: the invoice has credit applied; the invoice has no item with a non-zero amount; the difference between the item total and the e-invoice amount exceeds a rounding difference; there are more than 999 items, the late fee included.
 - Line breaks and control characters are removed from item names, and item names are truncated to 100 characters.
 
 ### Issuing flow
@@ -1174,7 +1177,7 @@ The following e-invoices are listed under the "Needs attention" filter and flagg
 - The invoice is refunded, cancelled or deleted, and the e-invoice is not yet fully covered by allowances.
 - The invoice is still Paid, but the refunded amount is higher than the allowance amount (partial refund).
 
-The allowance form on the detail page is prefilled with the refunded amount not yet covered by an allowance, to be submitted after confirmation. For a full refund still within the voiding period, the e-invoice can be voided instead. The refunded amount is taken from the WHMCS transaction records (Transactions).
+The allowance form on the detail page is prefilled with the refunded amount not yet covered by an allowance, to be submitted after confirmation. For a full refund still within the voiding period, the e-invoice can be voided instead. The refunded amount is taken from the WHMCS transaction records (Transactions); records of debit notes and credit notes are not counted.
 
 #### Automatic processing
 
