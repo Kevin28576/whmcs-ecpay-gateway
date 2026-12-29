@@ -19,6 +19,8 @@ if (!defined('WHMCS')) {
  *
  * 外幣帳單以經由綠界換算收款的新臺幣金額開立，品項金額依同一比例換算。
  *
+ * 滯納金為含稅金額，計入發票金額並另列一個品項。依 WHMCS 的稅額判定時，滯納金一律為應稅。
+ *
  * @see https://developers.ecpay.com.tw/7896/
  */
 final class Draft
@@ -30,6 +32,9 @@ final class Draft
 
     /** 營業稅率（%）。依 WHMCS 的稅額判定時，帳單的稅率須與此相同。 */
     public const TAX_RATE = 5.0;
+
+    /** 滯納金的品名。 */
+    public const LATE_FEE_NAME = '逾期滯納金';
 
     /**
      * @param string                     $taxCode       1、2、3；混合稅率為 92（應稅與零稅率）或 93（應稅與免稅）
@@ -88,6 +93,7 @@ final class Draft
      * @param bool                                                                                                                         $taxEnabled WHMCS 是否啟用稅務設定
      * @param string                                                                                                                       $currency   帳單的幣別代碼
      * @param array{twd: int, cents: int, currency: string}|null                                                                           $paid       外幣帳單經由綠界換算收款的合計
+     * @param string                                                                                                                       $lateFee    帳單的滯納金（帳單幣別，含稅）
      *
      * @throws Rejected 無法開立時
      */
@@ -98,13 +104,16 @@ final class Draft
         bool $taxEnabled,
         string $currency = 'TWD',
         ?array $paid = null,
+        string $lateFee = '0',
     ): self {
         $factor = 1.0;
         $baseCents = 0;
-        $amount = Payload::amount($invoice['total']);
+        $fee = is_numeric($lateFee) ? max(0.0, round((float) $lateFee, 2)) : 0.0;
+        $charged = $fee > 0 ? number_format((float) $invoice['total'] + $fee, 2, '.', '') : $invoice['total'];
+        $amount = Payload::amount($charged);
 
         if ($currency !== 'TWD') {
-            $total = (int) round((float) $invoice['total'] * 100);
+            $total = (int) round((float) $charged * 100);
             if ($paid === null || $paid['cents'] < 1 || $paid['twd'] < 1 || $paid['currency'] !== $currency) {
                 throw new Rejected(AdminText::zh(
                     '帳單以 %s 計價，且查無經由綠界換算為新臺幣的收款紀錄，未開立。',
@@ -125,7 +134,12 @@ final class Draft
 
         $rate = (float) $invoice['taxRate'] + (float) $invoice['taxRate2'];
         $rows = self::rows($invoice, $lines, $factor, $rate / 100);
-        $listable = $config->listItems && (float) $invoice['credit'] <= 0.004 && count($lines) <= Payload::MAX_ITEMS;
+        $feeCents = (int) round($fee * $factor * 100);
+        if ($feeCents > 0) {
+            $rows[] = ['name' => self::LATE_FEE_NAME, 'cents' => $feeCents, 'taxed' => true];
+        }
+        $listable = $config->listItems && (float) $invoice['credit'] <= 0.004
+            && count($lines) + ($feeCents > 0 ? 1 : 0) <= Payload::MAX_ITEMS;
 
         if ($config->taxMode !== Config::TAX_AUTO) {
             return new self($amount, $config->taxMode, 0, $baseCents, self::listed($config, $listable ? $rows : [], $amount, $config->taxMode));
