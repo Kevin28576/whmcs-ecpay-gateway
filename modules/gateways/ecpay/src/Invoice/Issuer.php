@@ -916,13 +916,9 @@ final class Issuer
     public function draft(array $invoice): Draft
     {
         $currency = $this->data->currency($invoice['clientId']);
-
         $fee = $this->data->lateFee($invoice['id']);
-        if ((float) $fee['amount'] > 0 && $fee['credits'] > 0) {
-            throw new Rejected(AdminText::zh('帳單有滯納金與貸項通知單，無法判定應計入的滯納金，未開立。'));
-        }
         if ((float) $fee['amount'] > 0 && $fee['taxed']) {
-            throw new Rejected(AdminText::zh('滯納金的借項通知單另計稅額，未開立。'));
+            throw new Rejected(AdminText::zh('滯納金的通知單另計稅額，未開立。'));
         }
 
         return Draft::build(

@@ -17,7 +17,7 @@ if (!defined('WHMCS')) {
  */
 final class WhmcsData
 {
-    /** 滯納金於借項通知單項目的類型。 */
+    /** 滯納金於借項與貸項通知單項目的類型。 */
     private const LATE_FEE = 'invoice_late_fee';
 
     /** tblaccounts 是否有 billingnoteid 欄位（WHMCS 9 的借項與貸項通知單）；尚未查詢時為 null。 */
@@ -73,47 +73,39 @@ final class WhmcsData
     /**
      * 帳單的滯納金。WHMCS 9 將滯納金記於借項通知單，不計入帳單的 Total，也不在帳單項目內。
      *
-     * 僅計入狀態為 closed 的借項通知單，同一張通知單只計一次。
+     * 金額為借項通知單的滯納金項目合計，扣除貸項通知單的滯納金項目合計，最低為 0。
+     * 僅計入狀態為 closed 的通知單，同一張通知單只計一次。其他類型的項目不計入。
      * 沒有借項通知單的 WHMCS 版本，金額為 0。
      *
-     * @return array{amount: string, taxed: bool, credits: int} amount 為帳單幣別的金額；taxed 為通知單另計稅額；credits 為帳單的貸項通知單張數
+     * @return array{amount: string, taxed: bool} amount 為帳單幣別的金額；taxed 為滯納金的通知單另計稅額
      */
     public function lateFee(int $invoiceId): array
     {
-        $none = ['amount' => '0.00', 'taxed' => false, 'credits' => 0];
         if (!$this->hasBillingNotes()) {
-            return $none;
+            return ['amount' => '0.00', 'taxed' => false];
         }
 
-        $notes = '(SELECT billingnoteid FROM tblaccounts WHERE invoiceid = ? AND billingnoteid > 0)';
         $rows = $this->run(
-            'SELECT n.tax, n.tax2, i.amount
+            'SELECT n.note_type, n.tax, n.tax2, i.amount
                FROM tblbillingnoteitems i
                JOIN tblbillingnotes n ON n.id = i.billingnote_id
-              WHERE i.type = ? AND n.note_type = ? AND n.status = ? AND n.id IN ' . $notes,
-            [self::LATE_FEE, 'debit', 'closed', $invoiceId]
+              WHERE i.type = ? AND n.status = ? AND n.id IN
+                    (SELECT billingnoteid FROM tblaccounts WHERE invoiceid = ? AND billingnoteid > 0)',
+            [self::LATE_FEE, 'closed', $invoiceId]
         )->fetchAll(PDO::FETCH_ASSOC);
 
         $amount = 0.0;
         $taxed = false;
         foreach ($rows as $row) {
-            $amount += (float) $row['amount'];
+            $type = (string) $row['note_type'];
+            if ($type !== 'debit' && $type !== 'credit') {
+                continue;
+            }
+            $amount += $type === 'debit' ? (float) $row['amount'] : -(float) $row['amount'];
             $taxed = $taxed || abs((float) $row['tax']) + abs((float) $row['tax2']) > 0.004;
         }
-        if (round($amount, 2) <= 0) {
-            return $none;
-        }
 
-        $credits = $this->row(
-            'SELECT COUNT(*) AS notes FROM tblbillingnotes n WHERE n.note_type = ? AND n.id IN ' . $notes,
-            ['credit', $invoiceId]
-        );
-
-        return [
-            'amount' => number_format(round($amount, 2), 2, '.', ''),
-            'taxed' => $taxed,
-            'credits' => $credits === null ? 0 : (int) $credits['notes'],
-        ];
+        return ['amount' => number_format(max(0.0, round($amount, 2)), 2, '.', ''), 'taxed' => $taxed];
     }
 
     /**
