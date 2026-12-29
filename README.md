@@ -1,12 +1,14 @@
 # WHMCS 綠界金流模組
 
+**非官方社群維護版**：本模組由社群開發與維護，非綠界科技官方產品。
+
 WHMCS 的綠界科技（ECPay）全方位金流付款模組，適用於執行在 PHP 8.1 以上的 WHMCS 8.x 與 9.x。
 
 另含兩個 addon 模組：[後台總覽頁](#後台總覽頁)與 [B2C 電子發票](#電子發票)，可個別啟用。
 
 英文版見 [README.en.md](README.en.md)，各版本的變更見 [CHANGELOG.md](CHANGELOG.md)，漏洞回報方式見 [SECURITY.md](SECURITY.md)。
 
-本模組為社群開發，非綠界科技官方產品，依綠界公開的[全方位金流 API 技術文件](https://developers.ecpay.com.tw/2509/)與 [B2C 電子發票介接技術文件](https://developers.ecpay.com.tw/7854/)撰寫，規格以 2026 年 12 月的文件內容為準。
+本模組依綠界公開的[全方位金流 API 技術文件](https://developers.ecpay.com.tw/2509/)與 [B2C 電子發票介接技術文件](https://developers.ecpay.com.tw/7854/)撰寫，規格以 2026 年 12 月的文件內容為準。
 
 ## 付款方式
 

@@ -1,12 +1,14 @@
 # ECPay Payment Gateway for WHMCS
 
+**Unofficial, community-maintained module.** It is developed and maintained by the community and is not an official ECPay product.
+
 A payment gateway module for ECPay All-In-One (AIO) payments in WHMCS, for WHMCS 8.x and 9.x running on PHP 8.1 or later.
 
 Two addon modules are also included, the [admin overview page](#admin-overview-page) and [B2C e-invoices](#e-invoices); each can be activated separately.
 
 This document is the English translation of [README.md](README.md) (Traditional Chinese). Changes in each version are listed in [CHANGELOG.md](CHANGELOG.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-This is a community module and not an official ECPay product. It is written against ECPay's public [AIO payment API documentation](https://developers.ecpay.com.tw/2509/) and [B2C e-invoice API documentation](https://developers.ecpay.com.tw/7854/); the specifications follow the documentation as of December 2026.
+The module is written against ECPay's public [AIO payment API documentation](https://developers.ecpay.com.tw/2509/) and [B2C e-invoice API documentation](https://developers.ecpay.com.tw/7854/); the specifications follow the documentation as of December 2026.
 
 ## Payment methods
 
