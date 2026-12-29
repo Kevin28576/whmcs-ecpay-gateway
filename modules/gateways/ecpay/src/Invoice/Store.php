@@ -49,6 +49,9 @@ final class Store
 
     private bool $tablesReady = false;
 
+    /** tblaccounts 是否有 billingnoteid 欄位；尚未查詢時為 null。 */
+    private ?bool $billingNotes = null;
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -205,7 +208,7 @@ final class Store
 
         $allowed = '(SELECT COALESCE(SUM(w.amount), 0) FROM ' . self::ALLOWANCE_TABLE . ' w
                       WHERE w.record_id = ' . self::TABLE . '.id AND w.status IN (?, ?))';
-        $refunded = self::refundedSql();
+        $refunded = $this->refundedSql();
 
         $rows = $this->run(
             'SELECT * FROM ' . self::TABLE . '
@@ -332,7 +335,7 @@ final class Store
     public function page(string $filter, string $search, int $limit, int $offset): array
     {
         $this->ensureTables();
-        [$where, $args] = self::conditions($filter, $search);
+        [$where, $args] = $this->conditions($filter, $search);
 
         $rows = $this->run(
             'SELECT * FROM ' . self::TABLE . $where . '
@@ -347,7 +350,7 @@ final class Store
     public function count(string $filter, string $search = ''): int
     {
         $this->ensureTables();
-        [$where, $args] = self::conditions($filter, $search);
+        [$where, $args] = $this->conditions($filter, $search);
 
         return (int) $this->run('SELECT COUNT(*) FROM ' . self::TABLE . $where, $args)->fetchColumn();
     }
@@ -593,7 +596,7 @@ final class Store
                 [self::QUEUED, self::FAILED, self::ISSUED, $since, self::ISSUED, $since, self::VOID, $since]
             )->fetch(PDO::FETCH_ASSOC);
 
-            [$where, $args] = self::conditions(self::ATTENTION, '');
+            [$where, $args] = $this->conditions(self::ATTENTION, '');
             $attention = (int) $this->run('SELECT COUNT(*) FROM ' . self::TABLE . $where, $args)->fetchColumn();
         } catch (\Throwable) {
             return null;
@@ -721,17 +724,23 @@ final class Store
         );
     }
 
-    /** 帳單的退款金額。外幣帳單依發票金額與帳單幣別金額的比例換算為新臺幣。 */
-    private static function refundedSql(): string
+    /**
+     * 帳單的退款金額。外幣帳單依發票金額與帳單幣別金額的比例換算為新臺幣。
+     * 借項與貸項通知單的紀錄不計入。
+     */
+    private function refundedSql(): string
     {
-        return '((SELECT COALESCE(SUM(t.amountout), 0) FROM tblaccounts t WHERE t.invoiceid = ' . self::TABLE . '.invoice_id)'
+        $this->billingNotes ??= WhmcsData::billingNotes($this->pdo);
+
+        return '((SELECT COALESCE(SUM(t.amountout), 0) FROM tblaccounts t WHERE t.invoiceid = ' . self::TABLE . '.invoice_id'
+            . ($this->billingNotes ? ' AND t.billingnoteid = 0' : '') . ')'
             . ' * (CASE WHEN base_cents > 0 THEN amount * 100.0 / base_cents ELSE 1 END))';
     }
 
     /**
      * @return array{0: string, 1: list<mixed>}
      */
-    private static function conditions(string $filter, string $search): array
+    private function conditions(string $filter, string $search): array
     {
         $where = [];
         $args = [];
@@ -739,7 +748,7 @@ final class Store
         if ($filter === self::ATTENTION) {
             $allowed = '(SELECT COALESCE(SUM(w.amount), 0) FROM ' . self::ALLOWANCE_TABLE . ' w
                           WHERE w.record_id = ' . self::TABLE . '.id AND w.status IN (?, ?))';
-            $refunded = self::refundedSql();
+            $refunded = $this->refundedSql();
 
             $where[] = 'status = ? AND (
                 (invoice_id NOT IN (SELECT id FROM tblinvoices WHERE status = \'Paid\') AND ' . $allowed . ' < amount)

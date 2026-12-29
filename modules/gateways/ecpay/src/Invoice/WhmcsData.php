@@ -17,6 +17,9 @@ if (!defined('WHMCS')) {
  */
 final class WhmcsData
 {
+    /** tblaccounts 是否有 billingnoteid 欄位（WHMCS 9 的借項與貸項通知單）；尚未查詢時為 null。 */
+    private ?bool $billingNotes = null;
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -153,6 +156,7 @@ final class WhmcsData
 
     /**
      * 各帳單已退款的金額（tblaccounts 的 amountout 合計）。讀取失敗時視為沒有退款。
+     * 借項與貸項通知單的紀錄不計入。
      *
      * @param list<int> $invoiceIds
      *
@@ -167,7 +171,8 @@ final class WhmcsData
         try {
             $rows = $this->run(
                 'SELECT invoiceid, SUM(amountout) AS total FROM tblaccounts
-                  WHERE invoiceid IN (' . implode(', ', array_fill(0, count($invoiceIds), '?')) . ')
+                  WHERE invoiceid IN (' . implode(', ', array_fill(0, count($invoiceIds), '?')) . ')'
+                    . ($this->hasBillingNotes() ? ' AND billingnoteid = 0' : '') . '
                   GROUP BY invoiceid',
                 $invoiceIds
             )->fetchAll(PDO::FETCH_ASSOC);
@@ -300,6 +305,33 @@ final class WhmcsData
             'UPDATE tblinvoices SET notes = ? WHERE id = ?',
             [substr($notes, 0, $position) . $replacement . substr($notes, $position + strlen($line)), $invoiceId]
         );
+    }
+
+    private function hasBillingNotes(): bool
+    {
+        return $this->billingNotes ??= self::billingNotes($this->pdo);
+    }
+
+    /**
+     * tblaccounts 是否有 billingnoteid 欄位（WHMCS 9 的借項與貸項通知單）。
+     *
+     * @throws \Throwable 無法讀取 tblaccounts 時
+     */
+    public static function billingNotes(PDO $pdo): bool
+    {
+        $statement = $pdo->query('SELECT * FROM tblaccounts WHERE 1 = 0');
+        if ($statement === false) {
+            throw new \RuntimeException('Database query failed');
+        }
+
+        $found = false;
+        for ($index = 0; $index < $statement->columnCount(); $index++) {
+            $meta = $statement->getColumnMeta($index);
+            $found = $found || (is_array($meta) && strtolower($meta['name']) === 'billingnoteid');
+        }
+        $statement->closeCursor();
+
+        return $found;
     }
 
     /**
